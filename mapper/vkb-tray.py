@@ -3,7 +3,8 @@
 vkb-tray: a system tray icon for vkb-hotas. Its menu switches what games see of each stick
 (virtual Thrustmaster device / virtual Xbox controller / the real stick), the same switch as in
 HOTAS Mapper and `vkb-mapper --hide/--xbox/--expose`, without root or a terminal; it also opens
-HOTAS Mapper.
+HOTAS Mapper. "Start at login" in its menu writes or removes ~/.config/autostart/vkb-tray.desktop
+(on by default: the first run creates it).
 
 It talks to the daemon's control socket (owned by VKB_HOTAS_USER) and follows changes made
 elsewhere. Needs PyGObject with GTK 3 and libayatana-appindicator (StatusNotifierItem: KDE
@@ -22,7 +23,8 @@ import time
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path[:0] = [HERE, os.path.join(os.path.dirname(HERE), "common")]
-from vkb_common import EMULATED_NAMES, ROLES  # noqa: E402
+from vkb_common import (EMULATED_NAMES, ROLES, set_tray_autostart, tray_autostart_default,  # noqa: E402
+                        tray_autostart_enabled)
 
 CTL = os.environ.get("VKB_HOTAS_CTL", "/run/vkb-hotas/ctl.sock")
 LABEL = {"stick": "Stick", "throttle": "Throttle stick"}
@@ -90,7 +92,7 @@ class Daemon:
             except PermissionError:
                 problem = "No access to the vkb-hotas service (VKB_HOTAS_USER in /etc/default/vkb-hotas must be you)"
             except OSError:
-                problem = "The vkb-hotas service isn't running (it starts when a stick is plugged in)"
+                problem = "The vkb-hotas service isn't running (sudo systemctl enable --now vkb-hotas)"
             with self.lock:
                 self.sock = None
             self.on_hello(None, problem)
@@ -108,7 +110,7 @@ class Daemon:
 
 
 def main():
-    autostart = "--autostart" in sys.argv[1:]  # from /etc/xdg/autostart: quiet exit for other users
+    autostart = "--autostart" in sys.argv[1:]  # from the login autostart: quiet exit for other users
     if autostart and os.path.exists(CTL) and not os.access(CTL, os.R_OK | os.W_OK):
         return 0  # the control socket belongs to another user (VKB_HOTAS_USER)
     lock = single_instance()
@@ -164,6 +166,32 @@ def main():
     opener.connect("activate", lambda *_: subprocess.Popen(
         [sys.executable, os.path.join(HERE, "vkb-mapper.py")], start_new_session=True))
     menu.append(opener)
+    login = Gtk.CheckMenuItem(label="Start at login")
+
+    def toggle_login(item):
+        if updating[0]:
+            return
+        try:
+            set_tray_autostart(item.get_active())
+        except OSError as e:
+            status.set_label(f"Start at login not changed: {e.strerror}")
+        sync_login()
+
+    def sync_login():  # also follows changes made in HOTAS Mapper or the desktop's settings
+        on = tray_autostart_enabled()
+        if login.get_active() != on:
+            updating[0] = True
+            login.set_active(on)
+            updating[0] = False
+        return True
+
+    try:
+        tray_autostart_default()
+    except OSError as e:
+        print(f"vkb-tray: could not set up the login autostart: {e}", file=sys.stderr, flush=True)
+    sync_login()
+    login.connect("toggled", toggle_login)
+    menu.append(login)
     quitter = Gtk.MenuItem(label="Quit tray icon")
     quitter.connect("activate", lambda *_: Gtk.main_quit())
     menu.append(quitter)
@@ -209,6 +237,7 @@ def main():
         return False
 
     daemon = Daemon(lambda h, p: GLib.idle_add(show, h, p))
+    GLib.timeout_add_seconds(2, sync_login)
     on_signal(GLib, 15, lambda: Gtk.main_quit() or False)  # SIGTERM
     on_signal(GLib, 2, lambda: Gtk.main_quit() or False)   # SIGINT
     Gtk.main()

@@ -18,10 +18,16 @@ for src in service/vkb-hotas.py common/vkb_common.py mapper/vkb-mapper.py mapper
     f=$(basename "$src")
     if cmp -s "$repo/$src" "$lib/$f"; then echo "  same     $src"; else echo "  DIFFERS  $src"; fi
 done
-for pair in "service/72-vkb-hotas.rules:/etc/udev/rules.d/72-vkb-hotas.rules" "service/vkb-hotas.service:/etc/systemd/system/vkb-hotas.service"; do
+for pair in "service/72-vkb-hotas.rules:/usr/local/lib/udev/rules.d/72-vkb-hotas.rules" "service/vkb-hotas.service:/usr/local/lib/systemd/system/vkb-hotas.service"; do
     src=${pair%%:*} dst=${pair#*:}
     if cmp -s "$repo/$src" "$dst"; then echo "  same     $src"; else echo "  DIFFERS  $src (installed: $dst)"; fi
 done
+for old in /etc/systemd/system/vkb-hotas.service /etc/udev/rules.d/72-vkb-hotas.rules /etc/xdg/autostart/vkb-tray.desktop; do
+    [[ -e $old ]] && echo "  OLD COPY $old (pre-2026-12 install, or an admin override): it takes precedence"
+done
+echo "  service enabled at boot: $(systemctl is-enabled vkb-hotas.service 2>/dev/null || echo no)"
+auto=${XDG_CONFIG_HOME:-$HOME/.config}/autostart/vkb-tray.desktop
+python3 -c "import sys; sys.path.insert(0, '$lib'); import vkb_common as c; print('  tray at login:', 'on' if c.tray_autostart_enabled() else 'off', '($auto)')"
 inst_epoch=$(stat -c %Y "$lib/vkb-mapper.py")
 echo "  installed at: $(date -d @"$inst_epoch" '+%F %T')"
 api_repo=$(grep -oP '^API_VERSION = \K[0-9]+' "$repo/mapper/vkb-mapper.py" 2>/dev/null)

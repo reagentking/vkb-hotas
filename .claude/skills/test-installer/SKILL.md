@@ -15,7 +15,14 @@ where it fails, mid-install, on their system. Check it first in a sandbox.
 .claude/skills/test-installer/scripts/sandbox_install.sh            # default: --device 231d:3200 --throttle 231d:3201@usb-... --user $USER
 .claude/skills/test-installer/scripts/sandbox_install.sh --keep ... # keep the sandbox for inspection
 SANDBOX_CONFIG=old.conf .claude/skills/test-installer/scripts/sandbox_install.sh   # upgrade from an existing /etc/default/vkb-hotas
+for sc in fresh upgrade disabled; do SANDBOX_SCENARIO=$sc .claude/skills/test-installer/scripts/sandbox_install.sh; done
 ```
+
+`SANDBOX_SCENARIO`: `fresh` (default); `upgrade` plants the pre-2026-12 layout (static unit and
+udev rule in `/etc`, `/etc/xdg/autostart/vkb-tray.desktop`, taken from commit `307e91d`) and
+expects them gone and the service enabled; `disabled` pre-installs the unit with `is-enabled`
+failing and expects it left disabled. Run all three when the service or autostart handling
+changes.
 
 **Run it outside Claude Code's Bash sandbox** (`dangerouslyDisableSandbox: true`). The sandbox
 hides `/dev`, so `install.sh` stops at its `/dev/uhid missing` check and the run fails with
@@ -28,7 +35,8 @@ What the script does:
 - Pre-creates the standard directories a real system already has (`/etc/modules-load.d`,
   `/etc/udev/rules.d`, …). The installer writes into some of them without `install -D`.
 - Puts stub `systemctl` / `udevadm` / `modprobe` commands first on `PATH`, which only log their
-  calls.
+  calls, and stubs `getent` / `runuser` so the desktop user's home is `$R/home`: the installer
+  sets up the tray autostart there, never in the real `~/.config/autostart`.
 
 It then checks:
 - **Install:** exits 0, and lists the installed tree.
@@ -39,6 +47,8 @@ It then checks:
   `write_config` (selectors like `231d:3200@usb-0000:18:00.3-2.1` are awkward for `sed`, so the
   installer doesn't use it for them).
 - **Runs:** the `vkb-mapper` symlink runs, and the installed daemon imports from the flat layout.
+- **Service and autostart:** the unit has `[Install]`; no old copies left in `/etc`; enabled or not
+  as the scenario expects; the tray autostart entry and its "chosen" marker exist in `$R/home`.
 - **Uninstall:** removes everything except `/etc/default/vkb-hotas`, which is deliberately kept.
 
 `RESULT: OK` (exit 0) or `RESULT: FAIL` with the failing lines.

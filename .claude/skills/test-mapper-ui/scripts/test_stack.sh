@@ -1,6 +1,7 @@
 #!/bin/bash
 # Isolated HOTAS Mapper test stack: dev/fake-daemon.py + a mapper instance on its own socket,
-# mapping file and port. Never touches the user's ~/.config/vkb-hotas or their running mapper.
+# mapping file, port and XDG_CONFIG_HOME. Never touches the user's ~/.config (mappings, autostart)
+# or their running mapper.
 #
 #   test_stack.sh start [--button-count 16|32 (default 32; ignored with --mapping)] [--layout FILE] [--mapping FILE]
 #                       [--fresh (no mapping file: first-run defaults)] [--model vkb|extreme3d|multihat] [--sweep] [--throttle SEL] [--twin]
@@ -62,7 +63,9 @@ json.dump(c.normalize_mapping({"version": 2, "active": "Default", "profiles": {"
     (cd "$repo" && exec setsid -f dev/fake-daemon.py --dir "$dev" $still "${extra[@]}" < /dev/null > "$log/fake-daemon.log" 2>&1)
     for _ in $(seq 20); do [[ -S $dev/ctl.sock ]] && break; sleep 0.2; done
     [[ -S $dev/ctl.sock ]] || { echo "fake daemon did not start:"; cat "$log/fake-daemon.log"; exit 1; }
-    (cd "$repo" && VKB_HOTAS_CTL=$dev/ctl.sock exec setsid -f mapper/vkb-mapper.py --no-browser --port "$port" --mapping "$dev/mapping.json" < /dev/null > "$log/mapper.log" 2>&1)
+    # its own XDG_CONFIG_HOME: the tray-autostart box writes $dev/xdg/autostart, not the user's
+    mkdir -p "$dev/xdg"
+    (cd "$repo" && VKB_HOTAS_CTL=$dev/ctl.sock XDG_CONFIG_HOME=$dev/xdg exec setsid -f mapper/vkb-mapper.py --no-browser --port "$port" --mapping "$dev/mapping.json" < /dev/null > "$log/mapper.log" 2>&1)
     for _ in $(seq 20); do grep -q 'http://' "$log/mapper.log" 2>/dev/null && break; sleep 0.2; done
     url=$(grep -o 'http://[^ ]*' "$log/mapper.log" | head -1)
     case "$url" in

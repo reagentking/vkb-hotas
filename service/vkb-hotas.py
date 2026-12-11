@@ -27,7 +27,7 @@ uinput device) in place of its Thrustmaster device, for games that support pads
 but not flight sticks; all sticks in that mode share one pad.
 Sticks are re-attached automatically when unplugged and plugged back in.
 
-Runs as root (uhid is root-only); normally started by udev via systemd.
+Runs as root (uhid is root-only), as the systemd service vkb-hotas (enabled at boot).
 Configuration: /etc/default/vkb-hotas.
 """
 import argparse
@@ -1221,14 +1221,6 @@ class Daemon:
         return {"t": "state", "roles": roles, "xbox": {"out": {"b": mask, "h": hat, "a": a}}}
 
     # -- loop --
-    def wait_for_sticks(self, seconds):
-        deadline = time.monotonic() + seconds
-        while True:
-            self.scan()
-            if self.attached() or time.monotonic() >= deadline:
-                return bool(self.attached())
-            time.sleep(0.5)
-
     def feed(self, role, events):
         """Apply a batch of evdev events to a role's stick; True if its state changed. After a
         SYN_DROPPED the kernel has thrown events away (maybe a button release), so skip up to the
@@ -1376,7 +1368,7 @@ def main():
     ap.add_argument("--no-hide", action="store_true", help="don't hide the real sticks from games")
     ap.add_argument("--no-grab", action="store_true", help="don't EVIOCGRAB the real sticks")
     ap.add_argument("--verbose", action="store_true", help="log every open/close of the virtual devices")
-    ap.add_argument("--wait", type=float, default=0, help="seconds to wait for a stick to appear")
+    ap.add_argument("--wait", type=float, help=argparse.SUPPRESS)  # ignored: units before 2026-12 passed it
     ap.add_argument("--cleanup", action="store_true",
                     help="remove a hiding rule left behind by a crash, then exit (systemd ExecStopPost)")
     args = ap.parse_args()
@@ -1409,11 +1401,11 @@ def main():
         f"mapping file: {path or 'none'}")
     if daemon.roles["stick"].selector is None:
         log("no stick configured (VKB_HOTAS_DEVICE); run sudo ./install.sh, or set it in HOTAS Mapper")
-    if not daemon.wait_for_sticks(args.wait):
-        wanted = ", ".join(f"{r}={s.selector}" for r, s in daemon.roles.items() if s.selector is not None) or "none"
-        log(f"no configured stick connected ({wanted}); nothing to do")
-        daemon.shutdown()
-        return 0
+    daemon.scan()
+    if not daemon.attached():  # started at boot: stay, and pick the sticks up when they're plugged in
+        wanted = ", ".join(f"{r}={s.selector}" for r, s in daemon.roles.items() if s.selector is not None)
+        if wanted:
+            log(f"no configured stick connected yet ({wanted}); waiting for it")
 
     def on_sig(*_):
         daemon.stop = True

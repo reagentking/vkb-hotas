@@ -272,6 +272,12 @@ from before October 2026 are loaded as they are (pins on the Omni Throttle drawi
 dragging into place; ones from before the two-stick update start fresh), and the old file
 is kept as `layout.json.bak-v<old version>`.
 
+Updating from a version before December 2026 moves the systemd unit and udev rule from `/etc`
+to `/usr/local/lib` and enables the service at boot (it used to be started by a udev rule when
+a joystick was plugged in, and couldn't be disabled). The system-wide tray autostart in
+`/etc/xdg/autostart` becomes a per-user one for `VKB_HOTAS_USER`; if you had turned it off in
+your desktop's settings, it stays off.
+
 ## Xbox controller mode
 
 Some games support Xbox controllers but not flight sticks or HOTAS. For those, a stick can
@@ -358,17 +364,22 @@ the T.16000M to 32 buttons to pass buttons 17–32 through.
 
 ## Everyday use
 
-- The service starts whenever a joystick is plugged in, including at boot, and quits
-  again if none of your configured sticks is there. Sticks unplugged while it runs are
-  picked up again when plugged back in; the virtual device stays put meanwhile.
+- The service (`vkb-hotas`, a normal systemd service) is enabled at boot and stays running in
+  the background; it picks your sticks up whenever they're plugged in. Sticks unplugged while
+  it runs are picked up again when plugged back in; the virtual device stays put meanwhile.
+  `sudo systemctl disable --now vkb-hotas` turns it off for good, `enable --now` back on; a
+  re-install keeps your choice.
 - **Tray icon (HOTAS Tray):** a flight stick icon in the system tray, started at login. Click it for
   a menu with each stick's **Virtual T.16000M/TWCS / Xbox pad / Real stick** (the current one
   ticked) and **Open HOTAS Mapper**. Its tooltip says what games see, and it gets an amber
   warning badge while a stick is given to games as the real one, so you notice. No root, no
   terminal; it follows changes made in HOTAS Mapper or with `vkb-mapper`. It's part of HOTAS
   Mapper rather than a separate app: after **Quit tray icon**, right-click HOTAS Mapper in the
-  application menu and pick **Show tray icon** (or run `vkb-mapper --tray`). Turn off the
-  login start in your desktop's Autostart settings ("HOTAS Tray"; that survives reinstalls).
+  application menu and pick **Show tray icon** (or run `vkb-mapper --tray`). It starts at login
+  by default; turn that off with **Start at login** in its menu, the **Start HOTAS Tray at login**
+  box at the bottom of HOTAS Mapper, your desktop's Autostart settings ("HOTAS Tray"), or
+  `vkb-mapper --tray-autostart off`. All of them change the same per-user entry,
+  `~/.config/autostart/vkb-tray.desktop`, and re-installs keep your choice.
 - **Give games the real stick** (for VKBDevCfg, or games that support it natively)
   without stopping the service: pick **Real stick** in the tray menu, flip **Games see** to
   **Real stick** in HOTAS Mapper, or
@@ -387,10 +398,9 @@ the T.16000M to 32 buttons to pass buttons 17–32 through.
   cross-mapped them.
 - If a stick is unplugged and plugged back in (or its USB hub resets) while a game is running,
   it stays hidden from the game, and the virtual devices stay put meanwhile.
-- `sudo systemctl stop vkb-hotas` turns everything off and gives the real sticks back to your
-  session (even after a crash); `start` turns it back on. Plugging in any joystick also starts
-  it. If a stopped service ever still hides a stick, `./tools/vkb-check.py` flags it; replug
-  the stick once.
+- `sudo systemctl stop vkb-hotas` turns everything off until the next boot and gives the real
+  sticks back to your session (even after a crash); `start` turns it back on. If a stopped
+  service ever still hides a stick, `./tools/vkb-check.py` flags it; replug the stick once.
 - Logs: `journalctl -u vkb-hotas -b`. A line "kernel event buffer overflowed" means some
   stick events were lost before the daemon read them; it re-reads the stick's state right
   away, so no button stays stuck. If a button ever seems held after you let go, check for it.
@@ -431,8 +441,8 @@ throttle stick ┘     ▲              ▲      │    ├─▶ virtual TWCS T
 | Path | Purpose |
 |---|---|
 | `install.sh`, `uninstall.sh` | system install/removal (everything is installed flat into `/usr/local/lib/vkb-hotas`) |
-| `service/` | the root daemon `vkb-hotas.py`, its systemd unit, config template `vkb-hotas.default` and udev rule `72-vkb-hotas.rules` |
-| `mapper/` | HOTAS Mapper: server `vkb-mapper.py`, page `vkb-mapper.html` (standard library only, no build), its window `vkb_mapper_app.py` (GTK4 + WebKitGTK, optional), built-in stick photos `pictures/` (+ `pictures.json` with their default pins), the tray icon `vkb-tray.py` (+ `vkb-tray.desktop`), the app icons `icons/`, game default references `game-defaults.json` and menu entry `vkb-mapper.desktop` |
+| `service/` | the root daemon `vkb-hotas.py`, its systemd unit, config template `vkb-hotas.default` and udev rule `72-vkb-hotas.rules` (installed to `/usr/local/lib/systemd/system` and `/usr/local/lib/udev/rules.d`; override them from `/etc` as usual, e.g. `sudo systemctl edit vkb-hotas`) |
+| `mapper/` | HOTAS Mapper: server `vkb-mapper.py`, page `vkb-mapper.html` (standard library only, no build), its window `vkb_mapper_app.py` (GTK4 + WebKitGTK, optional), built-in stick photos `pictures/` (+ `pictures.json` with their default pins), the tray icon `vkb-tray.py`, the app icons `icons/`, game default references `game-defaults.json` and menu entry `vkb-mapper.desktop` |
 | `common/` | `vkb_common.py`: config, roles, device selection, the mapping format and terminal pickers shared by everything |
 | `tools/` | helpers you run as your user: `proton-setup.py` (per-game prefix setup), `vkb-check.py` (setup and Proton-log diagnostics) |
 | `dev/` | `fake-daemon.py`: the daemon's real event loop with simulated left and right Omni Throttles (and a stand-in Xbox pad), for working on the GUI without root |

@@ -220,6 +220,89 @@ def mapping_path(home=None):
     return os.path.join(home or os.path.expanduser("~"), ".config", "vkb-hotas", "mapping.json")
 
 
+# HOTAS Tray's login autostart: a per-user entry the app writes and removes itself, so the user
+# can turn it off from the tray, HOTAS Mapper, or the desktop's autostart settings. The file name
+# is the one the old system-wide /etc/xdg/autostart entry had, so per-user "Hidden=true" overrides
+# made for that still count as "off".
+TRAY_AUTOSTART = """[Desktop Entry]
+Type=Application
+Name=HOTAS Tray
+Comment=Tray icon to switch what games see of your sticks (virtual Thrustmaster, Xbox pad, or the real stick)
+TryExec=vkb-mapper
+Exec=vkb-mapper --tray --autostart
+Icon=vkb-hotas
+Terminal=false
+NoDisplay=true
+X-KDE-autostart-after=panel
+X-GNOME-Autostart-enabled=true
+"""
+
+
+def _config_home():
+    return os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+
+
+def tray_autostart_path():
+    return os.path.join(_config_home(), "autostart", "vkb-tray.desktop")
+
+
+def _tray_autostart_marker():
+    """Exists once the autostart was set up or chosen, so a deleted entry stays deleted (GNOME
+    deletes the file to turn an autostart off)."""
+    return os.path.join(_config_home(), "vkb-hotas", "tray-autostart-chosen")
+
+
+def tray_autostart_enabled():
+    """On if the entry exists and neither Hidden=true nor X-GNOME-Autostart-enabled=false."""
+    try:
+        text = open(tray_autostart_path(), encoding="utf-8", errors="replace").read()
+    except OSError:
+        return False
+    section = None
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("["):
+            section = line
+        elif section == "[Desktop Entry]" and "=" in line:
+            k, v = (s.strip() for s in line.split("=", 1))
+            if (k == "Hidden" and v.lower() == "true") or (k == "X-GNOME-Autostart-enabled" and v.lower() == "false"):
+                return False
+    return True
+
+
+def _write_text(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def set_tray_autostart(on):
+    """Turn the tray's login autostart on (write the entry) or off (remove it); remembered."""
+    path = tray_autostart_path()
+    if on:
+        _write_text(path, TRAY_AUTOSTART)
+    else:
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+    _write_text(_tray_autostart_marker(), "")
+
+
+def tray_autostart_default():
+    """On by default: the first time, create the entry unless the user already has one (an old
+    per-user override counts as their choice). After that the user's choice stands, including a
+    deleted entry. Returns whether it's on."""
+    if not os.path.exists(_tray_autostart_marker()):
+        if os.path.lexists(tray_autostart_path()):
+            _write_text(_tray_autostart_marker(), "")  # theirs, on or off: keep it as it is
+        else:
+            set_tray_autostart(True)
+    return tray_autostart_enabled()
+
+
 def fit_axis(src, available):
     """A default axis source, fitted to the axes a stick has (None = unknown stick: unchanged)."""
     if src is None or available is None or src in available:

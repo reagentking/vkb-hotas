@@ -43,7 +43,12 @@ simulated layouts (`--model extreme3d|multihat`), never with real hardware.
 
 - **The install is flat:** `install.sh` copies the service, mapper and common files into
   `/usr/local/lib/vkb-hotas/` (photos in `pictures/`). The systemd unit's `ExecStart` and the
-  `/usr/local/bin/vkb-mapper` symlink point there.
+  `/usr/local/bin/vkb-mapper` symlink point there. The unit and udev rule go to the vendor
+  directories for local installs, `/usr/local/lib/systemd/system` and `/usr/local/lib/udev/rules.d`
+  (a user's feedback, 2026-12: `/etc` is for admin overrides; `/usr/lib` was asked for, the user
+  chose `/usr/local/lib` to match the rest and leave `/usr/lib` to a package manager).
+  `install.sh` deletes the pre-2026-12 copies in `/etc` only when they're recognisably ours
+  (`--wait` in the unit, `SYSTEMD_WANTS` in the rule); anything else there is an override.
 - **Finding `vkb_common`:** every script puts both its own directory and `../common` on
   `sys.path` before importing it, so the same file runs from the repo and from the flat install.
   Keep that bootstrap in new scripts.
@@ -105,7 +110,7 @@ A game launch that produces an analysable log uses these launch options:
 | `verify-install` | "I ran the install, check if it's working": installed vs repo, stale mapper, health checks, read-only validation of the user's files |
 | `test-mapper-ui` | Testing HOTAS Mapper in the browser (and the WebKit window, the tray) against `dev/fake-daemon.py`, isolated from the user's own mapper |
 | `ship-change` | "Update docs, commit and push": docs-vs-diff, `API_VERSION` rule, prechecks, commit, push |
-| `test-installer` | `install.sh` / `uninstall.sh` changed or files moved: run both in a sandbox root without sudo, and check every installed file against its source (`SANDBOX_CONFIG=FILE` starts from an existing config) |
+| `test-installer` | `install.sh` / `uninstall.sh` changed or files moved: run both in a sandbox root without sudo, and check every installed file against its source (`SANDBOX_CONFIG=FILE` starts from an existing config; `SANDBOX_SCENARIO=fresh|upgrade|disabled`) |
 | `proton-log-analysis` | Whether a game accepts the stick: launch options, `vkb-check.py` log analysis, Wine trace pitfalls |
 
 ### Testing without root
@@ -131,8 +136,8 @@ dev/fake-daemon.py --unplug 1 / --plug 1    # simulate unplugging / replugging s
   `1209:0001`: `ABS_RUDDER` twist, `ABS_THROTTLE`, four hats, 24 buttons, no `ABS_Z`).
   `--press hat3:up` presses extra hats. Use them whenever a change could assume a VKB.
 - **Socket path limit:** unix socket paths max out at 107 bytes, so keep `--dir` short.
-- The `Daemon` constructor doesn't scan; `run()` / `wait_for_sticks()` / `scan(force=True)` attach
-  sticks.
+- The `Daemon` constructor doesn't scan; `run()` / `scan(force=True)` attach
+  sticks (`main()` calls `scan()` once before `run()`).
 
 **Mapper logic in isolation:** load the hyphenated daemon file with importlib. A `Mapper` is one
 role's output; it reads every role's `PhysState`, which is how cross-mapping works. `FakeStick` in
@@ -195,7 +200,7 @@ virtual device is destroyed and re-created when its `button_count` changes the H
   `phys == vkb-hotas/uhid`), attaches configured sticks that appeared and publishes the list in
   `hello.devices`. An unplugged stick is detected by POLLHUP/ENODEV and detached, but its **virtual
   device stays** (neutral), so running games keep it; the stick re-attaches when it's back. The
-  daemon only exits at start, if no configured stick shows up within `--wait`.
+  daemon never exits for lack of a stick.
 - **Selectors:** `VID:PID`, or `VID:PID@<port>` (the evdev `phys` minus `/inputN`) when two
   connected sticks share a VID:PID; `selector_for()` adds the port only then. Nothing else is
   accepted (`SELECTOR`, `parse_match` raises): an invalid configured value is logged and ignored.
@@ -320,9 +325,14 @@ Keep every tool consistent with this.
   (`/run/vkb-hotas/hidden.json`, so `--cleanup` can restore after a crash) and chmods it back after
   the retrigger; a recorded mode without group/other bits restores as 0660. `vkb-check.py` reports
   real-stick nodes that are blocked while the service is stopped.
-- The installed `service/72-vkb-hotas.rules` is static: it starts the service on any joystick
-  `add` (`ENV{ID_INPUT_JOYSTICK}=="1"`; the daemon exits if no configured stick is there) and
-  grants `uaccess` on both virtual devices' hidraw nodes.
+- **Service start:** `WantedBy=multi-user.target`, enabled by `install.sh` on a fresh install or an
+  upgrade from the old layout; a reinstall keeps a disabled service disabled (`try-restart`). It
+  runs from boot and stays running with no stick: `main()` scans once and enters `run()`, whose
+  1 s rescan attaches sticks as they appear. Until 2026-12 a udev `SYSTEMD_WANTS` rule started it
+  on any joystick `add` and it exited without a configured stick; that made `systemctl disable`
+  meaningless, so the trigger is gone (`--wait` is still accepted and ignored).
+- The installed `service/72-vkb-hotas.rules` is static: it only grants `uaccess` on both virtual
+  devices' hidraw nodes.
 
 **GUI (`mapper/vkb-mapper.py` + `.html`).** The server is stdlib `ThreadingHTTPServer`. It enforces three
 guards, and keeps them:
@@ -383,9 +393,18 @@ guards, and keeps them:
   says what games see. A separate process because the window is GTK 4 and one process can't load
   both; single instance via an flock in `$XDG_RUNTIME_DIR`. Presented as part of HOTAS Mapper
   (user's choice): started by `vkb-mapper --tray` (execs `vkb-tray.py`), the HOTAS Mapper menu
-  entry's desktop action "Show tray icon", and `/etc/xdg/autostart/vkb-tray.desktop`
-  (`NoDisplay=true`, Exec `vkb-mapper --tray --autostart`; keep that file name, users' per-user
-  Hidden overrides match it). `--autostart` is hidden in `--help`; then the tray exits quietly when
+  entry's desktop action "Show tray icon", and a per-user login autostart,
+  `~/.config/autostart/vkb-tray.desktop` (`TRAY_AUTOSTART` in `vkb_common`; `NoDisplay=true`,
+  `TryExec=vkb-mapper`, Exec `vkb-mapper --tray --autostart`). The app owns that entry (feedback,
+  2026-12: a system-wide `/etc/xdg/autostart` one could only be turned off by an override file):
+  on by default, created by the tray's first run or `install.sh` (`vkb-mapper --tray-autostart
+  default`, as `VKB_HOTAS_USER`), unless the file already exists (an old `Hidden=true` override,
+  same file name, counts as off and is left alone). `tray-autostart-chosen` in the config dir
+  records that the choice was made, so an entry GNOME deleted stays deleted. Switches: the tray's
+  "Start at login" check item (polled every 2 s), HOTAS Mapper's footer box (`GET/POST
+  /api/autostart`, re-read on window focus), `vkb-mapper --tray-autostart on|off` and the
+  desktop's settings. Off = missing, `Hidden=true` or `X-GNOME-Autostart-enabled=false`.
+  `--autostart` is hidden in `--help`; then the tray exits quietly when
   the socket belongs to another user or the bindings are missing. Test it without a mouse over
   D-Bus: find it in `org.kde.StatusNotifierWatcher.RegisteredStatusNotifierItems`, read the menu
   with `com.canonical.dbusmenu.GetLayout`, click with `Event(id, "clicked", …)` (test-mapper-ui).
@@ -405,7 +424,8 @@ guards, and keeps them:
   `/api/select`); 7 "Games see"; 8-11 drawing corrections (layout formats 4-7); 12 straight-stick
   drawings; 13-14 game defaults (shipped, then user sets); 15 two-stage triggers; 16 Xbox mode
   (`xbox` section, `/api/mode`); 17 TWCS drawings; 18 `slider_with_throttle`; 19 built-in photos;
-  20 hats 2-4 (`hat2:` sources and `hat2`-`hat4` pins; an older server rejects both on save).
+  20 hats 2-4 (`hat2:` sources and `hat2`-`hat4` pins; an older server rejects both on save);
+  21 `/api/autostart` (the tray's login autostart; the box hides itself if the server lacks it).
 - **Two-stage triggers:** physically a full pull always passes through stage 1, so remapping alone
   can't free stage 2's button. `PhysState.active(n, now)` treats a `stages` stage-1 button as
   released while its stage-2 button is held, and (with `delay`) until held `delay` ms; the loop's
@@ -604,7 +624,8 @@ prefix-only: launch options are printed, never written into Steam's `localconfig
 - **Linux input stack:** evdev, EVIOCGRAB, absinfo, joystick button code ranges, uinput; `/dev/uhid`
   and HID report descriptors (`with_buttons` patches Usage Max and Report Count in place).
 - **udev and logind:** rule ordering, `uaccess`, `TAG-=`, `ATTRS{}`/`ENV{ID_PATH}` matching, ACL
-  masks, `SYSTEMD_WANTS`; systemd units (`StartLimit*` lives in `[Unit]`).
+  masks; systemd units (`StartLimit*` lives in `[Unit]`, `[Install]`, unit search paths), XDG
+  autostart (`Hidden`, `X-GNOME-Autostart-enabled`, `TryExec`).
 - **Thrustmaster devices:** T.16000M and TWCS Throttle controls, ids and how games' HOTAS presets
   recognise them; the xpad Xbox 360 layout.
 - **Wine/Proton input:** winebus backends (SDL / hidraw / evdev) and registry options,

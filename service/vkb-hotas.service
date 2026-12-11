@@ -1,6 +1,8 @@
 [Unit]
 Description=Flight sticks -> virtual Thrustmaster T.16000M / TWCS Throttle for Proton games (vkb-hotas)
 Documentation=file:///usr/local/lib/vkb-hotas/README.md
+# /dev/uhid and uinput are kernel modules
+After=systemd-modules-load.service
 # Give up instead of looping forever on a bad config (see: journalctl -u vkb-hotas)
 StartLimitIntervalSec=60
 StartLimitBurst=5
@@ -8,8 +10,12 @@ StartLimitBurst=5
 [Service]
 Type=simple
 EnvironmentFile=-/etc/default/vkb-hotas
-ExecStart=/usr/local/lib/vkb-hotas/vkb-hotas.py --wait 5 $VKB_HOTAS_ARGS
+# Runs from boot; with no stick connected it waits and picks sticks up when they're plugged in
+ExecStart=/usr/local/lib/vkb-hotas/vkb-hotas.py $VKB_HOTAS_ARGS
 # Even after a crash: drop the runtime hiding rule and restore normal permissions
 ExecStopPost=-/usr/local/lib/vkb-hotas/vkb-hotas.py --cleanup
 Restart=on-failure
 RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

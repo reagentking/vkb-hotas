@@ -9,7 +9,9 @@ description: Test HOTAS Mapper (mapper/vkb-mapper.py and mapper/vkb-mapper.html)
 (stick 0 = right `231d:3200`, stick 1 = left `231d:3201`). It has no uhid, grab or udev, so it needs
 no root; device selection and exposing persist to the test dir's `config`.
 `scripts/test_stack.sh` pairs it with a mapper instance that has its own socket, mapping file and
-port, so tests can't touch `~/.config/vkb-hotas` or the user's running mapper.
+port, and `XDG_CONFIG_HOME=$XDG_RUNTIME_DIR/vkb-hotas-dev/xdg`, so tests can't touch
+`~/.config/vkb-hotas`, the user's tray autostart entry or their running mapper. To test the tray
+itself, start `mapper/vkb-tray.py` with the same `VKB_HOTAS_CTL` and `XDG_CONFIG_HOME`.
 
 ## Start, drive, stop
 

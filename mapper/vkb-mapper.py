@@ -16,6 +16,7 @@ half a second, even while a game is running.
   vkb-mapper.py --hide stick|throttle|all     back to the virtual Thrustmaster devices
   vkb-mapper.py --status                      show which stick feeds which role
   vkb-mapper.py --tray                        the tray icon (switch sticks between virtual, Xbox and real)
+  vkb-mapper.py --tray-autostart on|off       start the tray icon at login, or not (default: on)
 
 No extra packages needed. The server listens on 127.0.0.1 only and requires a
 per-session token. Closing the window stops it; in the browser it exits about 45 s after
@@ -45,14 +46,15 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path[:0] = [HERE, os.path.join(os.path.dirname(HERE), "common")]
 from vkb_common import (HAT_DIRS, MODES, ROLE_AXES, ROLES, SELECTOR, XBOX_BUTTONS,  # noqa: E402
                         VKB_VENDOR, default_profile, load_mapping, mapping_path, normalize_mapping,
-                        parse_match, role_selectors)
+                        parse_match, role_selectors, set_tray_autostart, tray_autostart_default,
+                        tray_autostart_enabled)
 
 CTL = os.environ.get("VKB_HOTAS_CTL", "/run/vkb-hotas/ctl.sock")
 PAGE = os.path.join(HERE, "vkb-mapper.html")
 GAME_DEFAULTS = os.path.join(HERE, "game-defaults.json")
 STATE_DIR = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir(), "vkb-mapper")
 IDLE_EXIT = 45  # seconds without any open UI before the server quits
-API_VERSION = 20  # bump when the page needs server features; the page refuses to save anything on a mismatch
+API_VERSION = 21  # bump when the page needs server features; the page refuses to save anything on a mismatch
 
 
 def initial_mapping():
@@ -504,6 +506,8 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 return self._send(404, {"error": "not found"})
             self._send(200, data, "image/webp" if p["file"].endswith(".webp") else "image/png")
+        elif path == "/api/autostart":
+            self._send(200, {"tray": tray_autostart_enabled()})
         elif path == "/api/events":
             self._events()
         else:
@@ -563,6 +567,17 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/image":
             return self._upload_image()
+        if path == "/api/autostart":
+            try:
+                on = (self._body() or {}).get("tray")
+                if not isinstance(on, bool):
+                    raise TypeError("tray must be true or false")
+                set_tray_autostart(on)
+            except (ValueError, TypeError, AttributeError) as e:
+                return self._send(400, {"error": str(e)})
+            except OSError as e:
+                return self._send(500, {"error": f"autostart not changed: {e.strerror}"})
+            return self._send(200, {"tray": tray_autostart_enabled()})
         try:
             body = self._body()
             if not isinstance(body, dict):
@@ -806,8 +821,19 @@ def main():
     g.add_argument("--status", action="store_true", help="show which stick feeds which role, and exit")
     g.add_argument("--tray", action="store_true",
                    help="show the tray icon (HOTAS Tray): switch what games see of each stick from its menu")
+    g.add_argument("--tray-autostart", choices=("on", "off", "default"), metavar="on|off",
+                   help="start the tray icon at login (on, the default) or not (off); the tray's "
+                        "Start at login item and your desktop's autostart settings do the same")
     ap.add_argument("--autostart", action="store_true", help=argparse.SUPPRESS)  # with --tray, from the login autostart
     args = ap.parse_args()
+    if args.tray_autostart:  # "default" (install.sh): on unless already set up or chosen
+        if args.tray_autostart == "default":
+            on = tray_autostart_default()
+        else:
+            set_tray_autostart(args.tray_autostart == "on")
+            on = tray_autostart_enabled()
+        print(f"HOTAS Tray at login: {'on' if on else 'off'}")
+        return
     if args.tray:  # its own process: the tray is GTK 3 (libayatana-appindicator), the window GTK 4
         tray = os.path.join(HERE, "vkb-tray.py")
         os.execv(sys.executable, [sys.executable, tray, *(["--autostart"] if args.autostart else [])])

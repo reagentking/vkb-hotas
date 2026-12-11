@@ -14,7 +14,8 @@ export PYTHONDONTWRITEBYTECODE=1   # never leave root-owned __pycache__ in the s
 here=$(cd "$(dirname "$0")" && pwd)
 lib=/usr/local/lib/vkb-hotas
 conf=/etc/default/vkb-hotas
-rules=/etc/udev/rules.d/72-vkb-hotas.rules
+units=/usr/local/lib/systemd/system   # vendor unit dir for local installs: admins override from /etc
+rules=/usr/local/lib/udev/rules.d/72-vkb-hotas.rules
 device="" throttle="" throttle_set="" pick=""
 user=${SUDO_USER:-}
 selector_re='^[0-9a-f]{4}:[0-9a-f]{4}(@[A-Za-z0-9:._/-]{1,80})?$'
@@ -179,26 +180,52 @@ install -Dm644 "$here/mapper/icons/vkb-hotas.svg" "$icons/vkb-hotas.svg"
 install -Dm644 "$here/mapper/icons/vkb-hotas-attention.svg" "$icons/vkb-hotas-attention.svg"
 # refresh an existing icon cache only: creating one would hide icons other programs add here later
 [[ -e /usr/local/share/icons/hicolor/icon-theme.cache ]] && gtk-update-icon-cache -q -t -f /usr/local/share/icons/hicolor 2>/dev/null || true
-# tray icon at login (vkb-mapper --tray); no menu entry of its own: HOTAS Mapper's has a "Show tray icon"
-# action. Turning it off in the desktop's autostart settings is stored per user (by this file name) and
-# survives reinstalls.
-install -Dm644 "$here/mapper/vkb-tray.desktop" /etc/xdg/autostart/vkb-tray.desktop
+
+# Until 2026-12 the unit and udev rule lived in /etc (a static unit, started by the rule whenever a
+# joystick appeared) and the tray's autostart was system-wide. Remove those copies, but only if
+# they're ours from then: a file there now is an admin's override of the new ones.
+old_unit=/etc/systemd/system/vkb-hotas.service old_rules=/etc/udev/rules.d/72-vkb-hotas.rules
+upgrade=""
+if [[ -f $old_unit ]] && grep -q 'vkb-hotas.py --wait' "$old_unit"; then rm -f "$old_unit"; upgrade=1; fi
+if [[ -f $old_rules ]] && grep -q 'SYSTEMD_WANTS}+="vkb-hotas.service"' "$old_rules"; then rm -f "$old_rules"; fi
+rm -f /etc/xdg/autostart/vkb-tray.desktop
+# enable at boot on a fresh install or that upgrade; a reinstall keeps the user's enable/disable
+enable=1
+if [[ ! $upgrade && -e $units/vkb-hotas.service ]] && ! systemctl -q is-enabled vkb-hotas.service 2>/dev/null; then
+    enable=""
+fi
 install -Dm644 "$here/service/72-vkb-hotas.rules" "$rules"
-install -Dm644 "$here/service/vkb-hotas.service" /etc/systemd/system/vkb-hotas.service
+install -Dm644 "$here/service/vkb-hotas.service" "$units/vkb-hotas.service"
+[[ ! -e $old_unit ]] || echo "note: $old_unit overrides the installed unit ($units); remove it unless you mean to."
 
 systemctl daemon-reload
 udevadm control --reload
 systemctl reset-failed vkb-hotas.service 2>/dev/null || true
-systemctl restart vkb-hotas.service
-sleep 2
-systemctl --no-pager --lines=8 status vkb-hotas.service || true
+if [[ $enable ]]; then
+    systemctl enable -q vkb-hotas.service
+    systemctl restart vkb-hotas.service
+    sleep 2
+    systemctl --no-pager --lines=8 status vkb-hotas.service || true
+else
+    systemctl try-restart vkb-hotas.service  # restarts it only if it's running
+    echo "vkb-hotas.service is disabled, so it stays off (sudo systemctl enable --now vkb-hotas to turn it on)."
+fi
+
+# HOTAS Tray at login: a per-user entry in ~/.config/autostart that the tray and HOTAS Mapper manage.
+# On by default; this sets it up for the desktop user now, unless they've chosen before.
+if [[ -n $user ]]; then
+    home=$(getent passwd "$user" | cut -d: -f6)
+    runuser -u "$user" -- env -u XDG_CONFIG_HOME HOME="$home" python3 "$lib/vkb-mapper.py" --tray-autostart default \
+        || echo "warning: couldn't set up the tray's login autostart for $user (run: vkb-mapper --tray-autostart on)"
+fi
 cat <<MSG
 
 Installed: $device -> Thrustmaster T.16000M${throttle:+, $throttle -> Thrustmaster TWCS Throttle}.
-The service starts automatically whenever a joystick is plugged in.
+The service runs from boot and picks your sticks up whenever they're plugged in
+(sudo systemctl disable --now vkb-hotas turns that off).
   1. Restart Steam so it lets go of the real stick(s).
   2. As your user, configure game prefixes:  ./tools/proton-setup.py
   3. Remap buttons/axes, or switch sticks:  vkb-mapper   (or "HOTAS Mapper" in your app menu)
 Switch what games see from the HOTAS tray icon, or:  vkb-mapper --expose|--xbox|--hide stick|throttle|all
-Stop the service entirely:  sudo systemctl stop vkb-hotas
+Stop the service until the next boot:  sudo systemctl stop vkb-hotas
 MSG

@@ -97,8 +97,12 @@ def host_checks(stick_override):
     st = subprocess.run(["systemctl", "is-active", "vkb-hotas.service"], capture_output=True, text=True).stdout.strip()
     print(f"  [{OK if st == 'active' else BAD}] vkb-hotas.service: {st or 'not installed'}")
     if st != "active":
-        print(f"{INFO}  -> journalctl -u vkb-hotas -b   (bad VKB_HOTAS_ARGS in {CONFIG}? stick unplugged?)")
-    rules = "/etc/udev/rules.d/72-vkb-hotas.rules"
+        print(f"{INFO}  -> journalctl -u vkb-hotas -b   (bad VKB_HOTAS_ARGS in {CONFIG}? service disabled or stopped?)")
+    en = subprocess.run(["systemctl", "is-enabled", "vkb-hotas.service"], capture_output=True, text=True).stdout.strip()
+    print(f"  [{OK if en == 'enabled' else WARN}] starts at boot: " + (
+        "yes" if en == "enabled" else
+        f"no ({en or 'not installed'}; sudo systemctl enable --now vkb-hotas, or re-run sudo ./install.sh)"))
+    rules = "/usr/local/lib/udev/rules.d/72-vkb-hotas.rules"
     print(f"  [{OK if os.path.exists(rules) else BAD}] udev rule {'installed' if os.path.exists(rules) else 'missing (run sudo ./install.sh)'}")
 
     mapper_checks()

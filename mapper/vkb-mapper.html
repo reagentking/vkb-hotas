@@ -299,6 +299,8 @@ input[type=range]{accent-color:var(--cyan);width:100%}
 .placehint{margin-top:8px;font:12px var(--mono);color:var(--amber);min-height:18px}
 .card.xhl{border-color:rgba(255,181,71,.7);box-shadow:0 0 14px rgba(255,181,71,.2)}
 footer{padding:0 24px 30px;color:var(--dim);font:12px var(--mono);text-align:center}
+footer label{margin-left:18px;cursor:pointer;white-space:nowrap}
+footer input{vertical-align:-2px;margin:0 5px 0 0;accent-color:var(--amber)}
 .offline main{opacity:.75}
 </style>
 </head>
@@ -378,7 +380,7 @@ footer{padding:0 24px 30px;color:var(--dim);font:12px var(--mono);text-align:cen
     <div class="cards" id="cards"></div>
   </section>
 </main>
-<footer id="foot"></footer>
+<footer><span id="foot"></span><label id="trayLogin" hidden title="Start the HOTAS Tray icon when you log in. Also in the tray's menu and your desktop's autostart settings."><input type="checkbox" id="trayLoginBox">Start HOTAS Tray at login</label></footer>
 
 <div id="devMenu" hidden role="menu"></div>
 <div id="devModal" hidden><div class="box"><h4>Devices</h4><div id="devBody"></div><div class="row"><button class="btn" id="devClose">Close</button></div></div></div>
@@ -1863,13 +1865,26 @@ function connect() {
   es.onerror = () => setPill(false, "MAPPER STOPPED");
 }
 
+// HOTAS Tray's login autostart (~/.config/autostart/vkb-tray.desktop); re-read when the window
+// gets focus, since the tray's menu and the desktop's settings change it too
+async function initTrayLogin() {
+  const box = $("#trayLoginBox");
+  const load = async () => { try { box.checked = (await api("GET", "/api/autostart")).tray; $("#trayLogin").hidden = false; } catch (e) { $("#trayLogin").hidden = true; } };
+  box.onchange = async () => {
+    try { box.checked = (await api("POST", "/api/autostart", {tray: box.checked})).tray; toast(box.checked ? "HOTAS Tray starts at login" : "HOTAS Tray won't start at login"); }
+    catch (e) { toast("Not changed: " + e.message, true); load(); }
+  };
+  window.addEventListener("focus", load);
+  await load();
+}
+
 (async function init() {
   compass($("#physHat"), refs.physHat); compass($("#emuHat"), refs.emuHat);
   try {
     const [r, l] = await Promise.all([api("GET", "/api/mapping"), api("GET", "/api/layout")]);
     try { const g = await api("GET", "/api/references"); gameRefs = g.references || {}; if (g.error) toast("Game defaults couldn't be read: " + g.error, true); } catch (e) { gameRefs = {}; }
     mapping = r.mapping;
-    if (l.api !== 20) {  // page updated on disk but an older mapper server is still running: it would drop new data on save
+    if (l.api !== 21) {  // page updated on disk but an older mapper server is still running: it would drop new data on save
       readOnly = true; layoutAll = layout = null;
       for (const [k, p] of Object.entries(mapping.profiles)) { if (!p.stick) mapping.profiles[k] = {stick: p, throttle: freshRole("throttle")}; mapping.profiles[k].xbox ||= freshXbox(); }
       for (const sel of [".maptools", ".stage"]) document.querySelector(sel).hidden = true;
@@ -1881,7 +1896,7 @@ function connect() {
     $("#foot").textContent = `mapping file: ${r.path}` + (r.exists ? "" : " (created on first change)");
     if (r.error) toast("Existing mapping file couldn't be read (" + r.error + "); showing defaults.", true);
     setSave(r.exists ? "loaded" : "defaults (not saved yet)");
-    renderAll(); connect();
+    renderAll(); connect(); initTrayLogin();
   } catch (e) { setSave("can't reach mapper: " + e.message, "err"); }
 })();
 </script>
