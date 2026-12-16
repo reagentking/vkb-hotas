@@ -365,6 +365,12 @@ or change them, open HOTAS Mapper: the left panel shows its live axes, and an ax
 whichever axis you move. Its buttons appear in the physical grid as you press them; set
 the T.16000M to 32 buttons to pass buttons 17–32 through.
 
+On a VKB grip, clicking the mini-stick in switches it between two modes. In analog mode it sends
+`ABS_RX`/`ABS_RY`, the axes above; in hat mode it sends the stick's hat 1 (`hat:` in HOTAS
+Mapper), and the axes rest at centre. So if looking around in a game does nothing, click the
+mini-stick in once. The click itself sends no button, so it can't be remapped. The grip's other
+hats are sent as buttons, not as hats.
+
 ## Everyday use
 
 - The service (`vkb-hotas`, a normal systemd service) is enabled at boot and stays running in
