@@ -398,10 +398,10 @@ const ROLES = ["stick", "throttle"];
 const ROLE_INFO = {
   stick: {label: "Stick", short: "STK", emu: "Thrustmaster T.16000M", emuShort: "T.16000M", counts: [16, 32],
           axes: [["X","Roll"],["Y","Pitch"],["RZ","Twist / yaw"],["SLIDER","Throttle"]],
-          defaults: {X:"ABS_X", Y:"ABS_Y", RZ:"ABS_RZ", SLIDER:"ABS_Z"}},
+          defaults: {X:"ABS_X", Y:"ABS_Y", RZ:"ABS_RZ", SLIDER:"ABS_Z"}, inverted: []},
   throttle: {label: "Throttle", short: "THR", emu: "Thrustmaster TWCS Throttle", emuShort: "TWCS", counts: [14, 32],
           axes: [["Z","Throttle"],["X","Mini-stick X"],["Y","Mini-stick Y"],["RZ","Rocker / rudder"],["SLIDER","Antenna"],["RX","Toe brake R"],["RY","Toe brake L"]],
-          defaults: {Z:"ABS_Z", X:"ABS_RX", Y:"ABS_RY", RZ:"ABS_RZ"}},
+          defaults: {Z:"ABS_Z", X:"ABS_RX", Y:"ABS_RY"}, inverted: ["Y"]},  // as ROLE_DEFAULT_AXES / _INVERT in vkb_common
 };
 // The virtual Xbox 360 pad: a third tab, fed by every stick whose "Games see" is Xbox. Its section's
 // sources are relative to the stick role (home), and it has named buttons instead of numbers.
@@ -1133,7 +1133,7 @@ function fitAxis(src, r) {
 }
 function freshRole(r, count) {
   const p = {button_count: count || ROLE_INFO[r].counts[0], axes: {}, buttons: {}, hat: {}, labels: {}, stages: []};
-  for (const [ax] of ROLE_INFO[r].axes) p.axes[ax] = {src: fitAxis(ROLE_INFO[r].defaults[ax] || null, r), invert:false, deadzone:0};
+  for (const [ax] of ROLE_INFO[r].axes) { const src = fitAxis(ROLE_INFO[r].defaults[ax] || null, r); p.axes[ax] = {src, invert: !!src && ROLE_INFO[r].inverted.includes(ax), deadzone:0}; }
   for (let i = 1; i <= p.button_count; i++) p.buttons[i] = [i];
   for (const [d] of HATS) p.hat[d] = [`hat:${d}`];
   if (r === "stick") p.slider_with_throttle = "centre";

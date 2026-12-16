@@ -355,6 +355,9 @@ Apply hand edits with `sudo systemctl restart vkb-hotas`. Nothing needs a re-ins
 
 The default mapping suits Gladiator NXT EVO bases:
 `X←ABS_X, Y←ABS_Y, RZ←ABS_RZ (twist), SLIDER←ABS_Z (Omni Throttle lever)`.
+A throttle stick (the TWCS) gets `Z←ABS_Z` (its lever) and its mini-stick as the TWCS mini-stick
+(`X←ABS_RX`, `Y←ABS_RY` inverted, which games such as Ace Combat 8 use to look around). Its twist is
+left unmapped, because games read the TWCS rocker as yaw and it would yaw along with the stick's twist.
 Until you save a mapping, these follow the connected stick: a stick without `ABS_Z` gets its
 `ABS_THROTTLE` as the throttle, one without `ABS_RZ` its `ABS_RUDDER` as the twist, and any
 other axis it lacks is left unmapped (held at neutral). New profiles start the same way. To check

@@ -23,7 +23,8 @@ virtual **Xbox 360 controller** (uinput, `045e:028e`).
    libayatana-appindicator (the tray).
 
 **Status:** Squadrons acquires and polls the stick. Ace Combat 8 is flown with both sticks (the
-user's left OT as the TWCS, its **Y axis as the throttle**: TWCS Z ← `ABS_Y`); it shows controller
+user's left OT as the TWCS, its **Y axis as the throttle**: TWCS Z ← `ABS_Y`; its mini-stick as the
+TWCS mini-stick, which AC8 uses for free look, Y inverted; its twist unmapped); it shows controller
 button icons regardless. MechWarrior 5 works with both sticks. Project Wingman (appid 895870)
 works once its prefix is set up with `proton-setup.py 895870`; controls are bound in its own menu.
 The uinput pad is recognised by SDL3 as "Xbox 360 Controller" (A, sticks, triggers, D-pad read
@@ -525,7 +526,16 @@ stays valid however the user remaps.
 - **Where AC8's data came from:** not public, and the game's content is encrypted (we don't break
   that). The user checked each emulated button in game (1:1 mapping) and wrote notes on the cards;
   those became the reference. Unrecorded buttons stay "no default" rather than guessed (the user
-  chose the in-game check over shipping a positional guess).
+  chose the in-game check over shipping a positional guess). The TWCS axes were added 2026-12-15
+  from the user's two-stick flying: X/Y look left-right/up-down, Z throttle (the T.16000M Slider
+  adds to it), RZ yaw. Its buttons and hat are still unrecorded. A community UE4SS mod
+  (Drumsmasher17/AC8HOTAS) shows the game's flight-stick actions: per-device native profiles, 49
+  actions incl. Gear, AccelDecel, Radar, D-pad, ExtraButton_01-08 and CameraPitch/CameraYaw.
+- **Throttle-stick defaults** (`ROLE_DEFAULT_AXES` + `ROLE_DEFAULT_INVERT` in `vkb_common`, mirrored
+  in the page's `ROLE_INFO` defaults/inverted for `freshRole`): lever → Z, mini-stick → X/Y with Y
+  inverted (the VKB mini-stick's up/down is reversed against the TWCS's; found in AC8's free look),
+  twist unmapped (games read the TWCS rocker as yaw, which doubled the stick's twist). User's
+  choice, 2026-12.
 
 **Proton side.** Launch options name both virtual devices:
 `PROTON_ENABLE_HIDRAW=0x044F/0xB10A,0x044F/0xB687` (Proton matches the list by substring, so the

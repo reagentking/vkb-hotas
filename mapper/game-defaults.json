@@ -4,7 +4,7 @@
   "games": {
     "ac8-default": {
       "name": "Ace Combat 8 (Default flight stick layout)",
-      "source": "Buttons and hat: checked in game (Default flight stick layout, T.16000M as emulated by vkb-hotas), 2026-10-13. Axes: the game's own flight stick binding names. Buttons not listed had no recorded effect.",
+      "source": "Buttons and hat: checked in game (Default flight stick layout, T.16000M as emulated by vkb-hotas), 2026-10-13. Stick axes: the game's own flight stick binding names. TWCS axes: checked in game with both sticks, 2026-12-15. Buttons not listed had no recorded effect.",
       "verified": true,
       "stick": {
         "buttons": {
@@ -35,7 +35,12 @@
       "throttle": {
         "buttons": {},
         "hat": {},
-        "axes": {}
+        "axes": {
+          "Z": "Throttle (T.16000M Slider adds to it)",
+          "X": "Look left / right",
+          "Y": "Look up / down",
+          "RZ": "Yaw (as well as the T.16000M twist)"
+        }
       }
     }
   }

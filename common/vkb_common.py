@@ -25,11 +25,15 @@ ROLE_AXES = {"stick": ("X", "Y", "RZ", "SLIDER"),
              "throttle": ("X", "Y", "Z", "RX", "RY", "RZ", "SLIDER")}
 ROLE_BUTTON_COUNTS = {"stick": (16, 32), "throttle": (14, 32)}  # first = faithful to the real device
 # Defaults suit VKB Gladiator NXT EVO Omni Throttle bases: X/Y = stick, RZ = twist,
-# Z = Omni Throttle lever, RX/RY = the SCG grip's mini-stick.
+# Z = Omni Throttle lever, RX/RY = the SCG grip's mini-stick. The throttle stick's twist is left
+# unmapped (the TWCS rocker is rudder/yaw in games, e.g. Ace Combat 8, so it would yaw alongside the
+# stick's twist), and its mini-stick's up/down is inverted to match the TWCS mini-stick (checked in
+# Ace Combat 8's free look, 2026-12).
 ROLE_DEFAULT_AXES = {
     "stick": {"X": "ABS_X", "Y": "ABS_Y", "RZ": "ABS_RZ", "SLIDER": "ABS_Z"},
-    "throttle": {"Z": "ABS_Z", "X": "ABS_RX", "Y": "ABS_RY", "RZ": "ABS_RZ"},
+    "throttle": {"Z": "ABS_Z", "X": "ABS_RX", "Y": "ABS_RY"},
 }
+ROLE_DEFAULT_INVERT = {"stick": (), "throttle": ("Y",)}
 HAT_DIRS = ("up", "down", "left", "right")
 # A stick's hats: hat 1 is evdev ABS_HAT0X/Y (sources "hat:<dir>"), hats 2-4 are ABS_HAT1-3
 # (sources "hat2:<dir>" ... "hat4:<dir>"). VKB reports its extra hats as buttons; other sticks
@@ -317,7 +321,8 @@ def default_role_profile(role, button_count=None, available=None):
     axes = {a: fit_axis(src, available) for a, src in ROLE_DEFAULT_AXES[role].items()}
     return {
         "button_count": count,
-        "axes": {a: {"src": axes.get(a), "invert": False, "deadzone": 0} for a in ROLE_AXES[role]},
+        "axes": {a: {"src": axes.get(a), "invert": a in ROLE_DEFAULT_INVERT[role] and axes.get(a) is not None,
+                     "deadzone": 0} for a in ROLE_AXES[role]},
         "buttons": {str(i): [i] for i in range(1, count + 1)},
         "hat": {d: [f"hat:{d}"] for d in HAT_DIRS},
         "labels": {},
