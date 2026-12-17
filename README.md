@@ -175,8 +175,11 @@ each tab has its own panels:
   - **Test** presses that button in-game for a moment, so you can work out what
     each emulated button does in a game, then note it in the slot's label.
   - Axes: pick the source (either stick's axes; or **Learn** by moving it), invert, and set
-    a center deadzone. The TWCS defaults suit a left-hand Omni Throttle: lever → throttle,
-    grip mini-stick → mini-stick, twist → rocker.
+    a deadzone. Stick axes (X, Y, twist, rocker, mini-stick) get it around the centre. Lever
+    axes (the T.16000M Slider; the TWCS throttle, toe brakes and antenna) get it at both ends, so
+    idle and full read exactly 0% and 100% while the rest of the travel stays smooth. The TWCS
+    defaults suit a left-hand Omni Throttle: lever → throttle, grip mini-stick → mini-stick
+    (up/down inverted to match the TWCS), twist unmapped.
   - **One throttle at a time:** while a stick is selected as the TWCS Throttle (even if it's
     unplugged for a moment), the right stick's own throttle lever stops driving the T.16000M
     **Slider**, so games don't get two throttles. What the Slider does instead is set per profile
@@ -410,7 +413,8 @@ hats are sent as buttons, not as hats.
 - `sudo systemctl stop vkb-hotas` turns everything off until the next boot and gives the real
   sticks back to your session (even after a crash); `start` turns it back on. If a stopped
   service ever still hides a stick, `./tools/vkb-check.py` flags it; replug the stick once.
-- Logs: `journalctl -u vkb-hotas -b`. A line "kernel event buffer overflowed" means some
+- Logs: `journalctl -u vkb-hotas -b`. A line starting "error in" is a bug the service survived
+  (your virtual devices stay); please report it with the lines after it. A line "kernel event buffer overflowed" means some
   stick events were lost before the daemon read them; it re-reads the stick's state right
   away, so no button stays stuck. If a button ever seems held after you let go, check for it.
 

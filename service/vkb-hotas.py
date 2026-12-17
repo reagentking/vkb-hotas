@@ -43,7 +43,9 @@ import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
+import traceback
 
 import evdev
 from evdev import ecodes as E
@@ -51,7 +53,7 @@ from evdev import ecodes as E
 # vkb_common lives in ../common in the repo and next to this file once installed
 _here = os.path.dirname(os.path.realpath(__file__))
 sys.path[:0] = [_here, os.path.join(os.path.dirname(_here), "common")]
-from vkb_common import (CONFIG, EMULATED_IDS, EMULATED_NAMES, HAT_DIRS, MODES, ROLE_AXES,  # noqa: E402
+from vkb_common import (CONFIG, EMULATED_IDS, EMULATED_NAMES, END_DEADZONE_AXES, HAT_DIRS, MODES, ROLE_AXES,  # noqa: E402
                         ROLE_CONFIG, ROLES, SELECTOR, UHID_PHYS, XBOX_AXES,
                         XBOX_BUTTONS, XBOX_HOME, XBOX_ID, XBOX_NAME, XBOX_TRIGGERS, default_profile,
                         default_role_profile, default_xbox_profile, list_sticks, load_mapping,
@@ -428,7 +430,9 @@ class Mapper:
             return top // 2
         if invert:
             f = 1.0 - f
-        if dz:
+        if dz and dst in END_DEADZONE_AXES[self.role]:  # a lever: dead at both ends, not in the middle
+            f = 0.0 if f <= dz else 1.0 if f >= 1 - dz else (f - dz) / (1 - 2 * dz)
+        elif dz:
             c = f * 2 - 1
             m = abs(c)
             c = 0.0 if m < dz else (m - dz) / (1 - dz) * (1 if c > 0 else -1)
@@ -851,6 +855,57 @@ class Hider:
         log("cleaned up the hiding rule" + (": restored " + ", ".join(restored) if restored else ""))
 
 
+class HiderWorker:
+    """Runs a Hider in a thread of its own. Hider.apply() calls udevadm (reload, trigger and a
+    settle of up to 5 s); in the event loop that froze every virtual device meanwhile, also the
+    other stick's, and left the kernel's GET_REPORT requests unanswered. apply() here only records
+    the wanted state; the thread applies the newest one, in order, so a burst of changes (a USB hub
+    reset re-creating both sticks) collapses into one or two udev rounds."""
+
+    def __init__(self, hider, logger=log):
+        self.hider, self.log = hider, logger
+        self._want = None   # newest (nodes, ids) not applied yet
+        self._cv = threading.Condition()
+        self._busy = False
+        self._stop = False
+        self._thread = threading.Thread(target=self._run, name="hider", daemon=True)
+        self._thread.start()
+
+    def apply(self, nodes, ids=()):
+        with self._cv:
+            self._want = (dict(nodes), tuple(ids))
+            self._cv.notify()
+
+    def _run(self):
+        while True:
+            with self._cv:
+                while self._want is None and not self._stop:
+                    self._cv.wait()
+                if self._want is None:
+                    return
+                want, self._want, self._busy = self._want, None, True
+            try:
+                self.hider.apply(*want)
+            except Exception:  # never lose the thread: the next change tries again
+                self.log("could not update the hiding of the real sticks:\n" + traceback.format_exc().rstrip())
+            with self._cv:
+                self._busy = False
+                self._cv.notify_all()
+
+    def wait_idle(self, timeout=None):
+        """Wait until every requested change is applied (tests, shutdown). True if it is."""
+        with self._cv:
+            return self._cv.wait_for(lambda: self._want is None and not self._busy, timeout)
+
+    def close(self):
+        """Stop the thread, then un-hide everything here and now: the process is about to exit."""
+        with self._cv:
+            self._stop = True
+            self._cv.notify_all()
+        self._thread.join(15)
+        self.hider.apply({})
+
+
 class Role:
     def __init__(self, name, selector, mode):
         self.name = name
@@ -864,6 +919,7 @@ class Role:
         self.uhid = None      # virtual device while active
         self.last = None      # last report sent
         self.warned = None
+        self.uhid_error = None  # why the virtual device couldn't be created (logged once; retried)
         self.dropping = False  # inside a SYN_DROPPED gap: skip events until the next SYN_REPORT
         self.drops = 0         # SYN_DROPPED seen since the last log line
 
@@ -877,6 +933,7 @@ class Daemon:
     control socket and follows the mapping file. Shared with dev/fake-daemon.py, which passes
     simulated devices, a fake uhid and a no-op hider."""
     SCAN_EVERY = 1.0
+    FUSE = (50, 10.0)   # more unexpected errors than this within that many seconds: exit after all
 
     def __init__(self, selectors, modes, *, ctl, watcher=None, source=None, make_uhid=None, make_pad=None,
                  hider=None, persist=None, grab=True, logger=log):
@@ -905,7 +962,29 @@ class Daemon:
         self.tick = None                # optional callable(now), for the fake daemon
         self.extra_fds = {}             # fd -> callable(), for the fake daemon
         self._scan_sig = None           # source.signature() at the last scan
+        self._errors = []               # times of recent unexpected errors (_trouble)
+        self._seen_errors = set()       # where a traceback was logged already
+        self._attach_failed = {}        # device path -> error logged for it
+        self._last_sent = self._next_check = self._next_drop_log = 0.0  # step()'s timers
+        self._next_scan = time.monotonic() + self.SCAN_EVERY
         self._apply(self.fallback)
+
+    def _trouble(self, where):
+        """An unexpected exception in one part of the loop: log it and carry on. Ending the loop
+        would take the virtual devices away from running games (they keep the old hidraw node open
+        and need restarting). A full traceback the first time per place, one line after that. A
+        flood of them means something is badly wrong: then re-raise, and systemd restarts us."""
+        exc = sys.exc_info()[1]
+        now = time.monotonic()
+        self._errors = [t for t in self._errors if now - t < self.FUSE[1]] + [now]
+        if where in self._seen_errors:
+            self.log(f"error in {where} again: {type(exc).__name__}: {exc}")
+        else:
+            self._seen_errors.add(where)
+            self.log(f"error in {where} (carrying on):\n" + traceback.format_exc().rstrip())
+        if len(self._errors) > self.FUSE[0]:
+            self.log(f"more than {self.FUSE[0]} errors in {self.FUSE[1]:.0f} s; exiting")
+            raise exc
 
     # -- devices --
     def phys(self):
@@ -923,7 +1002,12 @@ class Daemon:
         if not force and sig is not None and sig == self._scan_sig:
             return
         self._scan_sig = sig
-        devs = self.source.scan()
+        try:
+            devs = self.source.scan()
+        except OSError as e:  # e.g. a device vanished while it was being listed
+            self.log(f"could not list the joysticks: {e}")
+            self._scan_sig = None  # try again at the next scan
+            return
         busy = {role.dev.path for role in self.attached()}
         listing = [{"selector": selector_for(d, devs), "name": d.name.strip(), "id": vidpid(d),
                     "port": port_of(d), "path": d.path,
@@ -939,7 +1023,16 @@ class Daemon:
                          f"(add @port to tell them apart)")
                 role.warned = role.selector
             if cands:
-                self.attach(role, cands[0])
+                try:
+                    self.attach(role, cands[0])
+                except OSError as e:  # unplugged again while attaching, or unreadable
+                    if self._attach_failed.get(cands[0].path) != str(e):
+                        self.log(f"{role.name}: could not attach {cands[0].path}: {e}")
+                    self._attach_failed[cands[0].path] = str(e)
+                    role.dev = role.phys = None
+                    self._scan_sig = None  # try again at the next scan
+                    continue
+                self._attach_failed.pop(cands[0].path, None)
                 busy.add(cands[0].path)
                 keep.add(id(cands[0]))
                 for item in listing:
@@ -987,6 +1080,9 @@ class Daemon:
         role.dev = role.phys = None
         role.nodes = {}
         role.last = None
+        # Rescan at the next tick even if /dev looks the same: a quick replug (a USB hub reset) can
+        # bring the stick back under the same node names before the scan ever saw them missing.
+        self._scan_sig = None
         self._refit_fallback()
         self._update_hiding()
         self.send_hello()
@@ -1001,14 +1097,42 @@ class Daemon:
                 self.log(f"{role.name}: could not grab {role.dev.path}: {e}")
 
     def _ensure_uhid(self, role):
+        """Create the role's virtual device if it should have one. On failure (e.g. /dev/uhid gone
+        after a kernel update) log once and leave it to the loop's retry (_retry_uhid)."""
         if role.uhid is None and role.mode == "virtual" and role.selector is not None:
-            role.uhid = self.make_uhid(role.mapper.spec)
+            try:
+                role.uhid = self.make_uhid(role.mapper.spec)
+            except OSError as e:
+                if role.uhid_error != str(e):
+                    self.log(f"{role.name}: could not create the {role.mapper.spec['name']}: {e} (retrying)")
+                role.uhid_error = str(e)
+                return
             role.last = None
+            if role.uhid_error:
+                role.uhid_error = None
+                self.log(f"{role.name}: created the {role.mapper.spec['name']} after all")
+                self.send_hello()
+
+    def _uhid_failed(self, role, e):
+        """The virtual device's fd broke: drop it; _retry_uhid creates a new one at the next scan."""
+        self.log(f"{role.name}: the {role.mapper.spec['name']} failed ({e}); re-creating it")
+        self._drop_uhid(role)
+        role.uhid_error = str(e)
+        self.send_hello()
+
+    def _retry_uhid(self):
+        for role in self.attached():
+            if role.uhid_error is not None:
+                self._ensure_uhid(role)
 
     def _drop_uhid(self, role):
+        role.uhid_error = None
         if role.uhid is not None:
-            role.uhid.destroy()
-            role.uhid = None
+            uhid, role.uhid = role.uhid, None
+            try:
+                uhid.destroy()
+            except OSError as e:
+                self.log(f"{role.name}: error removing the {uhid.spec['name']}: {e}")
 
     def _update_idle(self):
         """While a throttle stick is selected (the TWCS role has a selector, connected or not), the
@@ -1163,7 +1287,19 @@ class Daemon:
                 self.log(f"could not save {', '.join(updates)} to the config file: {e}")
 
     def command(self, cmd, fd):
+        """One command from a control-socket client. Whatever a client sends, the reply is an error
+        at worst: a malformed command (e.g. a list as the role) used to end the daemon."""
         c = cmd.get("cmd")
+        try:
+            if not isinstance(cmd.get("role", ""), str):
+                raise ValueError("role must be a string")
+            self._command(cmd, c, fd)
+        except Exception as e:
+            if not isinstance(e, ValueError):
+                self._trouble(f"command {c!r}")
+            self.ctl.send({"t": "result", "cmd": c, "ok": False, "error": str(e) or type(e).__name__}, fd)
+
+    def _command(self, cmd, c, fd):
         if c == "hello":
             self.ctl.send(self.hello(), fd)
             return
@@ -1178,16 +1314,13 @@ class Daemon:
             if role:
                 role.mapper.pulse(cmd["button"], time.monotonic())
             return
-        try:
-            if c == "select":
-                self.select(cmd.get("role"), cmd.get("device"))
-            elif c == "mode":
-                self.set_mode(cmd.get("role"), cmd.get("mode"))
-            else:
-                return
-            self.ctl.send({"t": "result", "cmd": c, "ok": True, "error": None}, fd)
-        except ValueError as e:
-            self.ctl.send({"t": "result", "cmd": c, "ok": False, "error": str(e)}, fd)
+        if c == "select":
+            self.select(cmd.get("role"), cmd.get("device"))
+        elif c == "mode":
+            self.set_mode(cmd.get("role"), cmd.get("mode"))
+        else:
+            return
+        self.ctl.send({"t": "result", "cmd": c, "ok": True, "error": None}, fd)
 
     # -- messages --
     def hello(self):
@@ -1249,109 +1382,148 @@ class Daemon:
                          f"re-read the stick state")
                 role.drops = 0
 
+    def _ready(self, fd, mask, owner, now):
+        """One file descriptor poll() returned."""
+        kind, role = owner.get(fd, (None, None))
+        if kind == "uhid":
+            if role.uhid is None or role.uhid.fd != fd:
+                return  # replaced earlier in this batch
+            try:
+                role.uhid.handle(role.last or role.mapper.report(now, self.phys()))
+            except OSError as e:
+                self._uhid_failed(role, e)
+        elif kind == "dev":
+            if role.dev is None or role.dev.fd != fd:
+                return  # detached earlier in this batch
+            if mask & (select.POLLERR | select.POLLHUP | select.POLLNVAL):
+                self.detach(role, "disconnected")
+                return
+            try:
+                events = list(role.dev.read())
+            except BlockingIOError:
+                return
+            except OSError as e:
+                self.detach(role, "disconnected" if e.errno == errno.ENODEV else f"stopped reading: {e}")
+                self._scan_sig = None  # an error that isn't an unplug: try to attach it again at the next scan
+                return
+            if self.feed(role, events):
+                self.dirty = True
+        elif fd in self.extra_fds:
+            self.extra_fds[fd]()
+        elif fd == self.ctl.sock.fileno():
+            new = self.ctl.accept()
+            if new is not None:
+                self.ctl.send(self.hello(), new)
+                self.dirty = True
+        else:
+            for cmd in self.ctl.read(fd):
+                self.command(cmd, fd)
+
     def run(self):
-        last_sent, next_check, next_scan = 0.0, 0.0, time.monotonic() + self.SCAN_EVERY
-        next_drop_log = 0.0
         try:
             while not self.stop:
-                now = time.monotonic()
-                if now >= next_check:
-                    next_check = now + 0.5
-                    self.poll_mapping()
-                if now >= next_scan:
-                    next_scan = now + self.SCAN_EVERY
-                    self.scan()
-                    if now >= next_drop_log:
-                        next_drop_log = now + 60
-                        self.log_drops()
-                if self.tick:
-                    self.tick(now)
-
-                timeout = 200
-                if self.dirty and self.ctl.watchers():
-                    timeout = max(0, int(33 - (now - last_sent) * 1000))
-                if self.pad_mapper.pulses or any(role.mapper.pulses for role in self.roles.values()):
-                    timeout = min(timeout, 30)
-                for role in self.attached():
-                    w = role.phys.pending(now)
-                    if w is not None:  # a two-stage trigger's stage 1 becomes active then
-                        timeout = min(timeout, int(w * 1000) + 1)
-                poller, owner = select.poll(), {}
-                for role in self.roles.values():
-                    if role.dev is not None:
-                        poller.register(role.dev.fd, select.POLLIN)
-                        owner[role.dev.fd] = ("dev", role)
-                    if role.uhid is not None:
-                        poller.register(role.uhid.fd, select.POLLIN)
-                        owner[role.uhid.fd] = ("uhid", role)
-                for fd in [*self.ctl.fds(), *self.extra_fds]:
-                    poller.register(fd, select.POLLIN)
-
-                for fd, mask in poller.poll(timeout):
-                    kind, role = owner.get(fd, (None, None))
-                    if kind == "uhid":
-                        role.uhid.handle(role.last or role.mapper.report(now, self.phys()))
-                    elif kind == "dev":
-                        if role.dev is None or role.dev.fd != fd:
-                            continue  # detached earlier in this batch
-                        if mask & (select.POLLERR | select.POLLHUP | select.POLLNVAL):
-                            self.detach(role, "disconnected")
-                            continue
-                        try:
-                            events = list(role.dev.read())
-                        except BlockingIOError:
-                            continue
-                        except OSError as e:
-                            if e.errno != errno.ENODEV:
-                                raise
-                            self.detach(role, "disconnected")
-                            continue
-                        if self.feed(role, events):
-                            self.dirty = True
-                    elif fd in self.extra_fds:
-                        self.extra_fds[fd]()
-                    elif fd == self.ctl.sock.fileno():
-                        new = self.ctl.accept()
-                        if new is not None:
-                            self.ctl.send(self.hello(), new)
-                            self.dirty = True
-                    else:
-                        for cmd in self.ctl.read(fd):
-                            self.command(cmd, fd)
-
-                now = time.monotonic()
-                phys = self.phys()
-                for role in self.roles.values():
-                    if role.uhid is None:
-                        continue
-                    r = role.mapper.report(now, phys)
-                    if r != role.last:
-                        role.uhid.send(r)
-                        role.last = r
-                        self.dirty = True
-                if self.pad is not None:
-                    out = self.pad_mapper.output(now, self.pad_phys())
-                    if out != self.pad_last:
-                        self.pad.send(out)
-                        self.pad_last = out
-                        self.dirty = True
-                watchers = self.ctl.watchers()
-                if self.dirty and watchers and now - last_sent >= 0.033:
-                    self.ctl.send(self.state_msg(now), to=watchers)
-                    last_sent, self.dirty = now, False
-                elif not watchers:
-                    self.dirty = False
+                self.step()
         finally:
             self.shutdown()
+
+    def step(self, max_timeout=200):
+        """One round of the loop: periodic work, then wait for input (at most max_timeout ms), then
+        send what changed. Tests call it directly."""
+        now = time.monotonic()
+        if now >= self._next_check:
+            self._next_check = now + 0.5
+            try:
+                self.poll_mapping()
+            except Exception:
+                self._trouble("applying the mapping")
+        if now >= self._next_scan:
+            self._next_scan = now + self.SCAN_EVERY
+            try:
+                self.scan()
+                self._retry_uhid()
+            except Exception:
+                self._trouble("scanning for sticks")
+            if now >= self._next_drop_log:
+                self._next_drop_log = now + 60
+                self.log_drops()
+        if self.tick:
+            self.tick(now)
+
+        timeout = max_timeout
+        if self.dirty and self.ctl.watchers():
+            timeout = max(0, int(33 - (now - self._last_sent) * 1000))
+        if self.pad_mapper.pulses or any(role.mapper.pulses for role in self.roles.values()):
+            timeout = min(timeout, 30)
+        for role in self.attached():
+            w = role.phys.pending(now)
+            if w is not None:  # a two-stage trigger's stage 1 becomes active then
+                timeout = min(timeout, int(w * 1000) + 1)
+        poller, owner = select.poll(), {}
+        for role in self.roles.values():
+            if role.dev is not None:
+                poller.register(role.dev.fd, select.POLLIN)
+                owner[role.dev.fd] = ("dev", role)
+            if role.uhid is not None:
+                poller.register(role.uhid.fd, select.POLLIN)
+                owner[role.uhid.fd] = ("uhid", role)
+        for fd in [*self.ctl.fds(), *self.extra_fds]:
+            poller.register(fd, select.POLLIN)
+
+        for fd, mask in poller.poll(timeout):
+            try:
+                self._ready(fd, mask, owner, now)
+            except Exception:
+                self._trouble({"dev": "reading a stick", "uhid": "a virtual device's request"}.get(
+                    owner.get(fd, ("",))[0], "the control socket"))
+
+        now = time.monotonic()
+        phys = self.phys()
+        for role in self.roles.values():
+            if role.uhid is None:
+                continue
+            try:
+                r = role.mapper.report(now, phys)
+                if r != role.last:
+                    try:
+                        role.uhid.send(r)
+                    except OSError as e:
+                        self._uhid_failed(role, e)
+                        continue
+                    role.last = r
+                    self.dirty = True
+            except Exception:
+                self._trouble(f"sending the {role.name}'s report")
+        if self.pad is not None:
+            try:
+                out = self.pad_mapper.output(now, self.pad_phys())
+                if out != self.pad_last:
+                    self.pad.send(out)
+                    self.pad_last = out
+                    self.dirty = True
+            except Exception:
+                self._trouble("sending the Xbox controller's state")
+        watchers = self.ctl.watchers()
+        if self.dirty and watchers and now - self._last_sent >= 0.033:
+            try:
+                self.ctl.send(self.state_msg(now), to=watchers)
+            except Exception:
+                self._trouble("sending the live state")
+            self._last_sent, self.dirty = now, False
+        elif not watchers:
+            self.dirty = False
 
     def shutdown(self):
         self.ctl.close()
         for role in self.roles.values():
             self._drop_uhid(role)
             self._grab(role, False)
-        self._drop_pad()
+        try:
+            self._drop_pad()
+        except OSError as e:
+            self.log(f"error removing the {XBOX_NAME}: {e}")
         if self.hider:
-            self.hider.apply({})
+            close = getattr(self.hider, "close", None)  # a HiderWorker un-hides synchronously
+            close() if close else self.hider.apply({})
 
 
 def main():
@@ -1392,7 +1564,7 @@ def main():
     ctl = ControlServer(uid)
     daemon = Daemon({"stick": args.device, "throttle": args.throttle}, role_modes(), ctl=ctl,
                     watcher=MappingWatcher(path, uid) if path else None,
-                    hider=None if args.no_hide else Hider(), grab=not args.no_grab,
+                    hider=None if args.no_hide else HiderWorker(Hider()), grab=not args.no_grab,
                     make_uhid=lambda spec: Uhid(spec, args.verbose),
                     persist=lambda updates: write_config(updates, CONFIG))
     shown = {"virtual": lambda r: EMULATED_NAMES[r], "xbox": lambda r: f"{XBOX_NAME} ({r})",

@@ -67,7 +67,8 @@ echo "== installed files"
 echo "== each installed file identical to its repo source"
 while read -r f; do
     name=$(basename "$f")
-    src=$(cd "$repo" && git ls-files --cached --others --exclude-standard | grep -E "(^|/)$name$" | head -1)
+    src=$(cd "$repo" && git ls-files --cached --others --exclude-standard | grep -E "(^|/)$name$" \
+          | awk -F/ '{print NF "\t" $0}' | sort -n | head -1 | cut -f2-)  # shallowest: README.md, not tests/README.md
     if [[ -z $src ]]; then echo "  (no source) $f"; continue; fi
     if cmp -s "$repo/$src" "$R/$f"; then echo "  ok        $src -> /$f"; else echo "  MISMATCH  $src -> /$f"; fail=1; fi
 done < <(cd "$R" && find usr/local/lib etc/systemd etc/udev usr/local/share -type f | sort)

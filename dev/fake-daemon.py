@@ -92,6 +92,7 @@ class FakeStick:
         self.keys = [0x120 + i for i in range(min(buttons, 16))] + [0x2C0 + i for i in range(max(0, buttons - 16))]
         self.fd, self._w = os.pipe()
         os.set_blocking(self.fd, False)
+        os.set_blocking(self._w, False)  # a blocking write hung the whole fake daemon once the pipe filled
         self.queue = []
         self.plugged = True
         self.grabbed = False
@@ -107,7 +108,11 @@ class FakeStick:
             elif e.type == E.EV_ABS:
                 self.values[e.code] = e.value
         self.queue += events
-        os.write(self._w, b"x")
+        del self.queue[:-4096]  # a stick nobody reads (e.g. not in any role) mustn't grow forever
+        try:
+            os.write(self._w, b"x")
+        except BlockingIOError:
+            pass  # the pipe is full because nobody reads it; it's readable either way
 
     def overflow(self, *lost):
         """What a kernel buffer overflow looks like: the lost events change the state but are never
