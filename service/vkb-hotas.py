@@ -53,7 +53,7 @@ from evdev import ecodes as E
 # vkb_common lives in ../common in the repo and next to this file once installed
 _here = os.path.dirname(os.path.realpath(__file__))
 sys.path[:0] = [_here, os.path.join(os.path.dirname(_here), "common")]
-from vkb_common import (CONFIG, EMULATED_IDS, EMULATED_NAMES, HAT_DIRS, MODES, ROLE_AXES,  # noqa: E402
+from vkb_common import (CONFIG, EMULATED_IDS, EMULATED_NAMES, END_DEADZONE_AXES, HAT_DIRS, MODES, ROLE_AXES,  # noqa: E402
                         ROLE_CONFIG, ROLES, SELECTOR, UHID_PHYS, XBOX_AXES,
                         XBOX_BUTTONS, XBOX_HOME, XBOX_ID, XBOX_NAME, XBOX_TRIGGERS, default_profile,
                         default_role_profile, default_xbox_profile, list_sticks, load_mapping,
@@ -430,7 +430,9 @@ class Mapper:
             return top // 2
         if invert:
             f = 1.0 - f
-        if dz:
+        if dz and dst in END_DEADZONE_AXES[self.role]:  # a lever: dead at both ends, not in the middle
+            f = 0.0 if f <= dz else 1.0 if f >= 1 - dz else (f - dz) / (1 - 2 * dz)
+        elif dz:
             c = f * 2 - 1
             m = abs(c)
             c = 0.0 if m < dz else (m - dz) / (1 - dz) * (1 if c > 0 else -1)

@@ -78,6 +78,16 @@ class Server(unittest.TestCase):
         self.assertEqual(self.call("PUT", "/api/layout", {"version": 1})[0], 400)
 
 
+class PageInSync(unittest.TestCase):
+    def test_end_deadzone_axes(self):
+        """The page draws the deadzone where the daemon applies it."""
+        import re
+        page = open(m.PAGE).read()
+        js = re.search(r"const END_DZ = (\{.*?\});", page)[1]
+        self.assertEqual(json.loads(re.sub(r"(\w+):", r'"\1":', js)),
+                         {r: list(a) for r, a in support.vkb_common.END_DEADZONE_AXES.items()})
+
+
 class Validators(unittest.TestCase):
     def fuzz(self, fn, base, n=3000):
         """Any JSON gives a clean value or a ValueError/TypeError (both become a 400)."""

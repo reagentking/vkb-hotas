@@ -130,6 +130,24 @@ class Axes(unittest.TestCase):
         self.pr.feed(ev(E.EV_ABS, E.ABS_X, 4095))
         self.assertEqual(self.axis(m, "X"), 16383)
 
+    def test_lever_deadzone_is_at_the_ends(self):
+        """A throttle rests at one end: its deadzone makes idle and full exact, the middle stays live."""
+        m = mapper("throttle", {"stick": {}, "throttle": {"axes": {"Z": {"src": "ABS_Z", "deadzone": 10}}}})
+        z = dict(self.l.axes)[E.ABS_Z]
+        for frac, want in ((0.0, 0), (0.08, 0), (0.5, 16383 // 2 + 1), (0.92, 16383), (1.0, 16383)):
+            self.pl.feed(ev(E.EV_ABS, E.ABS_Z, round(z.max * frac)))
+            self.assertAlmostEqual(m.output(time.monotonic(), self.all)[2]["Z"], want, delta=10, msg=frac)
+        self.pl.feed(ev(E.EV_ABS, E.ABS_Z, round(z.max * 0.3)))  # live just past the band: no jump
+        self.assertAlmostEqual(m.output(time.monotonic(), self.all)[2]["Z"], round((0.3 - 0.1) / 0.8 * 16383), delta=10)
+        m = mapper("throttle", {"stick": {}, "throttle": {"axes": {"Z": {"src": "ABS_Z", "deadzone": 50}}}})
+        self.assertIn(m.output(time.monotonic(), self.all)[2]["Z"], (0, 16383))  # the maximum: a switch, no crash
+
+    def test_end_deadzone_axes(self):
+        self.assertEqual(c.END_DEADZONE_AXES["stick"], ("SLIDER",))
+        for role, axes in c.END_DEADZONE_AXES.items():
+            self.assertLessEqual(set(axes), set(c.ROLE_AXES[role]))
+        self.assertNotIn("RZ", c.END_DEADZONE_AXES["throttle"])  # the rocker is centred
+
     def test_slider_with_a_throttle_stick(self):
         m = mapper("stick", {})
         self.pr.feed(ev(E.EV_ABS, E.ABS_Z, 0))

@@ -306,7 +306,10 @@ Change the schema there and nowhere else.
   sit at the start of the travel), `buttons{A … RS, LT, RT: [sources]}` (LT/RT buttons pull the
   trigger fully), `hat` (D-pad), `labels`; its sources are relative to `XBOX_HOME = "stick"`. A
   section is `button_count` (stick 16|32, throttle 14|32); `axes{...: {src, invert, deadzone%}}`
-  (stick X Y RZ SLIDER; throttle X Y Z RX RY RZ SLIDER); `buttons{"N": [sources]}`;
+  (stick X Y RZ SLIDER; throttle X Y Z RX RY RZ SLIDER; the deadzone is around the centre, except
+  on `END_DEADZONE_AXES` (stick SLIDER; throttle Z RX RY SLIDER), the real devices' levers, where
+  it's that much at each end so idle and full are exact; the page's `END_DZ` mirrors it. Until
+  2026-12 every axis had a centre deadzone, which put a dead band mid-throttle); `buttons{"N": [sources]}`;
   `hat{up,down,left,right: [sources]}`; `labels`; `stages[{first, second, delay ms 0-500}]`
   (two-stage triggers, physical buttons of the role's own stick); stick only:
   `slider_with_throttle`. Version 1 (one stick profile at the top level) becomes the stick section.

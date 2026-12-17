@@ -554,10 +554,15 @@ function renderEmuAxes() {
     cb.onchange = () => { cfg.invert = cb.checked; scheduleSave(); };
     const dz = el("div", "dzc"); const rng = el("input"); rng.type = "range"; rng.min = 0; rng.max = 30; rng.step = 1; rng.value = cfg.deadzone;
     const dzv = el("span", null, `DZ ${cfg.deadzone}%`); dzv.style.minWidth = "52px";
-    rng.oninput = () => { cfg.deadzone = +rng.value; dzv.textContent = `DZ ${rng.value}%`; const t = refs.emuAx[ax]; t.dz.style.cssText = t.zero ? `left:0;width:${rng.value}%` : dzStyle(+rng.value); scheduleSave(); };
+    const ends = (END_DZ[role] || []).includes(ax);  // a lever-type axis: deadzone at both ends of its travel
+    dz.title = ends ? "Deadzone at both ends: the first and last part of the travel read as exactly 0% and 100%"
+                    : "Deadzone around the centre";
+    rng.oninput = () => { cfg.deadzone = +rng.value; dzv.textContent = `DZ ${rng.value}%`; paintDz(refs.emuAx[ax], +rng.value); scheduleSave(); };
     dz.append(dzv, rng);
-    const tr = track(); tr.dz = el("div", "dz"); tr.dz.style.cssText = dzStyle(cfg.deadzone); tr.root.prepend(tr.dz);
-    if (role === "xbox" && XB_TRIGGERS.includes(ax)) { tr.zero = true; tr.dz.style.cssText = `left:0;width:${cfg.deadzone}%`; tr.root.querySelector(".mid").hidden = true; }
+    const tr = track(); tr.dz = el("div", "dz"); tr.root.prepend(tr.dz);
+    if (role === "xbox" && XB_TRIGGERS.includes(ax)) { tr.zero = true; tr.root.querySelector(".mid").hidden = true; }
+    else if (ends) { tr.dz2 = el("div", "dz"); tr.root.prepend(tr.dz2); tr.root.querySelector(".mid").hidden = true; }
+    paintDz(tr, cfg.deadzone);
     const lb = el("button", "btn small", "Learn"); lb.title = "Then move the axis you want";
     lb.onclick = e => startLearn({type:"axis", axis:ax}, e);
     const extra = [];
@@ -578,7 +583,14 @@ function renderEmuAxes() {
     refs.emuAx[ax] = {...tr, row};
   }
 }
-const dzStyle = p => `left:${50 - p/2}%;width:${p}%`;
+// Emulated axes whose deadzone sits at both ends of the travel, not the centre: the lever-type
+// controls of the real devices (vkb_common.END_DEADZONE_AXES; keep the two in step)
+const END_DZ = {stick: ["SLIDER"], throttle: ["Z", "RX", "RY", "SLIDER"]};
+function paintDz(t, p) {
+  if (t.zero) t.dz.style.cssText = `left:0;width:${p}%`;                                         // a trigger: at its start
+  else if (t.dz2) { t.dz.style.cssText = `left:0;width:${p}%`; t.dz2.style.cssText = `right:0;width:${p}%`; }  // both ends
+  else t.dz.style.cssText = `left:${50 - p/2}%;width:${p}%`;                                      // centre
+}
 
 function track() {
   const root = el("div", "track"), fill = el("div", "fill"), knob = el("div", "knob");
@@ -587,7 +599,7 @@ function track() {
 function setTrack(t, f) {
   f = Math.max(0, Math.min(1, f)); const p = f * 100;
   t.knob.style.left = p + "%";
-  if (t.zero) { t.fill.style.left = "0%"; t.fill.style.width = p + "%"; return; }  // rests at 0 (a trigger)
+  if (t.zero || t.dz2) { t.fill.style.left = "0%"; t.fill.style.width = p + "%"; return; }  // rests at 0 (a trigger or a lever)
   t.fill.style.left = Math.min(p, 50) + "%"; t.fill.style.width = Math.abs(p - 50) + "%";
 }
 

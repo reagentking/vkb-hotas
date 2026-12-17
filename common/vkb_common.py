@@ -23,6 +23,11 @@ EMULATED_IDS = {"stick": (0x044F, 0xB10A), "throttle": (0x044F, 0xB687)}
 EMULATED_NAMES = {"stick": "Thrustmaster T.16000M", "throttle": "Thrustmaster TWCS Throttle"}
 ROLE_AXES = {"stick": ("X", "Y", "RZ", "SLIDER"),
              "throttle": ("X", "Y", "Z", "RX", "RY", "RZ", "SLIDER")}
+# Emulated axes that are levers on the real devices (T.16000M slider; TWCS throttle, toe brakes and
+# antenna slider): they rest at one end, so their deadzone sits at both ends of the travel, making
+# idle and full read exactly 0% and 100%. The others (sticks, twist, rocker) get a centre deadzone.
+# The page's END_DZ mirrors this.
+END_DEADZONE_AXES = {"stick": ("SLIDER",), "throttle": ("Z", "RX", "RY", "SLIDER")}
 ROLE_BUTTON_COUNTS = {"stick": (16, 32), "throttle": (14, 32)}  # first = faithful to the real device
 # Defaults suit VKB Gladiator NXT EVO Omni Throttle bases: X/Y = stick, RZ = twist,
 # Z = Omni Throttle lever, RX/RY = the SCG grip's mini-stick. The throttle stick's twist is left
