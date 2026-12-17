@@ -410,7 +410,8 @@ hats are sent as buttons, not as hats.
 - `sudo systemctl stop vkb-hotas` turns everything off until the next boot and gives the real
   sticks back to your session (even after a crash); `start` turns it back on. If a stopped
   service ever still hides a stick, `./tools/vkb-check.py` flags it; replug the stick once.
-- Logs: `journalctl -u vkb-hotas -b`. A line "kernel event buffer overflowed" means some
+- Logs: `journalctl -u vkb-hotas -b`. A line starting "error in" is a bug the service survived
+  (your virtual devices stay); please report it with the lines after it. A line "kernel event buffer overflowed" means some
   stick events were lost before the daemon read them; it re-reads the stick's state right
   away, so no button stays stuck. If a button ever seems held after you let go, check for it.
 

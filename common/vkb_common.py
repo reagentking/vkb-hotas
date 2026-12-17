@@ -121,7 +121,7 @@ def mode_config(modes):
 #   "231d:3200@usb-0000:18:00.3-2.1"    VID:PID on one USB port (needed only when two
 #                                       connected sticks report the same VID:PID)
 # "" means no stick (the throttle role's "none"). Anything else is refused.
-SELECTOR = re.compile(r"^[0-9a-f]{4}:[0-9a-f]{4}(@[A-Za-z0-9:._/-]{1,80})?$")
+SELECTOR = re.compile(r"^[0-9a-f]{4}:[0-9a-f]{4}(@[A-Za-z0-9:._/-]{1,80})?\Z")  # \Z: no trailing newline
 
 
 def parse_match(spec):
@@ -406,6 +406,15 @@ def _axis_source(role, src, where):
     raise ValueError(f"{where}: bad value {src!r}")
 
 
+def _object(v, where):
+    """An optional JSON object (missing or null = empty)."""
+    if v is None:
+        return {}
+    if not isinstance(v, dict):
+        raise ValueError(f"{where} must be an object")
+    return v
+
+
 def normalize_role_profile(role, p):
     """Validate one role's section, fill defaults, return a clean copy (raises ValueError)."""
     if p is None:
@@ -414,10 +423,10 @@ def normalize_role_profile(role, p):
         raise ValueError("must be an object")
     counts = ROLE_BUTTON_COUNTS[role]
     count = p.get("button_count", counts[0])
-    if count not in counts:
+    if type(count) is not int or count not in counts:  # not 16.0 or True: they'd pass `in`
         raise ValueError(f"button_count must be {' or '.join(map(str, counts))}")
     out = default_role_profile(role, count)
-    for a, cfg in (p.get("axes") or {}).items():
+    for a, cfg in _object(p.get("axes"), "axes").items():
         if a not in ROLE_AXES[role] or not isinstance(cfg, dict):
             raise ValueError(f"axes: unknown axis {a!r}")
         dz = cfg.get("deadzone", 0)
@@ -457,7 +466,7 @@ def normalize_xbox_profile(p):
     if not isinstance(p, dict):
         raise ValueError("must be an object")
     out = default_xbox_profile()
-    for a, cfg in (p.get("axes") or {}).items():
+    for a, cfg in _object(p.get("axes"), "axes").items():
         if a not in XBOX_AXES or not isinstance(cfg, dict):
             raise ValueError(f"axes: unknown axis {a!r}")
         dz = cfg.get("deadzone", 0)
@@ -556,7 +565,7 @@ def normalize_mapping(m):
         except ValueError as e:
             raise ValueError(f"profile {name!r}: {e}") from None
     active = m.get("active")
-    if active not in profiles:
+    if not isinstance(active, str) or active not in profiles:
         active = next(iter(profiles))
     return {"version": 2, "active": active, "profiles": profiles}
 

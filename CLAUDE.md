@@ -40,6 +40,7 @@ simulated layouts (`--model extreme3d|multihat`), never with real hardware.
 | `common/` | `vkb_common.py`, shared by service, mapper and tools |
 | `tools/` | user-run helpers: `proton-setup.py`, `vkb-check.py` (run from the repo; not installed) |
 | `dev/` | `fake-daemon.py` (GUI testing without root) |
+| `tests/` | unit tests (`unittest`), `support.py` fakes, `README.md` with the real-hardware checks |
 | top level | `install.sh`, `uninstall.sh`, docs |
 
 - **The install is flat:** `install.sh` copies the service, mapper and common files into
@@ -56,10 +57,12 @@ simulated layouts (`--model extreme3d|multihat`), never with real hardware.
 
 ## Commands
 
-There is no build step, test suite or linter. Python files are run directly; `service/vkb-hotas.py` must
-run as root.
+There is no build step. Python files are run directly; `service/vkb-hotas.py` must run as root.
 
 ```bash
+# Unit tests: stdlib unittest + python-evdev, no root or hardware, ~1 s (tests/README.md)
+python3 -B -m unittest discover -s tests
+
 # Syntax-check everything (don't use py_compile: it writes __pycache__, see Gotchas)
 for f in */*.py; do python3 -c "import ast; ast.parse(open('$f').read())" || echo "FAIL $f"; done
 bash -n install.sh uninstall.sh
@@ -115,6 +118,13 @@ A game launch that produces an analysable log uses these launch options:
 | `proton-log-analysis` | Whether a game accepts the stick: launch options, `vkb-check.py` log analysis, Wine trace pitfalls |
 
 ### Testing without root
+
+**Unit tests (`tests/`)** cover the schema, the mappers, the daemon's loop with simulated sticks
+(hotplug, resume, modes, swaps, bad commands, uhid failures), the hider and the mapper server. Add
+a test with every daemon or schema change. `tests/support.py` reuses the fake daemon's fakes; its
+`Stick` unplugs the way the kernel does (the fd hangs up). `Daemon.step(max_timeout=0)` runs one
+round of the loop (`run()` is `step()` in a loop). A CI plan exists but isn't enabled (user's
+choice, 2026-12).
 
 **GUI, control protocol and the whole event loop:** `dev/fake-daemon.py` runs the daemon's real
 `Daemon` class (imported from `service/vkb-hotas.py`) with a `FakeSource` of simulated Omni Throttles
@@ -234,6 +244,16 @@ virtual device is destroyed and re-created when its `button_count` changes the H
   `state {roles{r: raw|null, out}, xbox{out}}` (≤30 Hz, only when something changed; `out` is
   computed even while inactive; the pad's `out.b` is a mask over `XBOX_BUTTONS`); `mapping`;
   `result`.
+- **Errors never end the loop:** `run()` is `step()` repeated, and each part of a step (a ready
+  fd, the mapping poll, the scan, each report) runs under `_trouble(where)`, which logs a traceback
+  the first time per place and carries on. Ending the loop took the virtual devices away from
+  running games. More than `FUSE` (50 in 10 s) re-raises, so systemd restarts a daemon that's truly
+  broken. `command()` answers every malformed command with an error result (a list as `role` used
+  to crash it). A uhid device that fails to create or write is dropped and re-created by
+  `_retry_uhid()` at the next scan (`Role.uhid_error`); a stick that fails to attach or read is
+  retried at the next scan. `detach()` clears the scan signature, because a quick replug (a hub
+  reset) can bring a stick back under the same node names between two scans, and then it was never
+  re-attached.
 - **`MappingWatcher`** polls `mapping.json` every 0.5 s (inode, mtime, size). As root it refuses
   symlinks, non-regular files and files not owned by `VKB_HOTAS_USER`. Without the file the daemon
   uses the built-in default, `default_profile({role: axis names of its connected stick})`, refitted
@@ -315,6 +335,10 @@ Keep every tool consistent with this.
     opened device stays open, so the game had 4 joysticks until restarted. With identity lines
     udev hides a (re)appearing stick at creation (verified live with a 5 ms `/dev` watcher). A
     port udev names differently gets no identity line. Check the rule with `udevadm verify`.
+- **`HiderWorker`** runs the `Hider` in its own thread. `apply()` only records the newest wanted
+  state; the thread applies it. `udevadm settle` can take up to 5 s, and in the event loop it froze
+  every virtual device (also the other stick's) and left uhid GET_REPORTs unanswered. `close()`
+  (from `shutdown()`) stops the thread and un-hides synchronously. `--cleanup` still runs inline.
 - The daemon also `chmod 0600`s the nodes. With POSIX ACLs that zeroes the mask, which neutralises
   the ACL that is already applied.
 - Detaching, exposing or exiting rewrites/removes the file and retriggers. Kernel names get reused
@@ -590,6 +614,9 @@ prefix-only: launch options are printed, never written into Steam's `localconfig
   into it, and edits made after an autosave silently vanish.
 - **`__pycache__`:** anything root runs from the source tree (e.g. the `install.sh` helpers)
   writes root-owned `__pycache__` there. `install.sh` exports `PYTHONDONTWRITEBYTECODE=1`; keep that.
+- **Fake daemon pipes:** a `FakeStick`'s events go through a pipe. Its write end blocked once full,
+  and a plugged stick in no role (e.g. `--sticks 2` without `--throttle`) is never read, so the
+  fake daemon hung after a minute or so. The write end is non-blocking now.
 - **`pkill -f <pattern>`** in a shell whose own command line contains the pattern kills that shell.
   Match on `/proc/<pid>/cmdline` of `pgrep -x python3` instead. Make the match specific to what you
   started (e.g. a private test directory in the arguments), so the user's own processes can never
